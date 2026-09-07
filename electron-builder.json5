@@ -1,9 +1,9 @@
 // @see - https://www.electron.build/configuration/configuration
 {
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
-  "appId": "YourAppID",
+  "appId": "pl.marez.rozmowy-w-toku",
   "asar": true,
-  "productName": "YourAppName",
+  "productName": "Rozmowy w Toku",
   "directories": {
     "output": "release/${version}"
   },

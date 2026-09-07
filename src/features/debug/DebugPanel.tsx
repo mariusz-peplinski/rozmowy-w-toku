@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ChatId, DebugRunLog } from '../../../shared/types'
-import { Button } from '@/components/ui/button'
 
-function short(text: string, max = 180): string {
+function short(text: string, max = 8000): string {
   const t = text.trim()
-  if (t.length <= max) return t
-  return t.slice(0, max) + '…'
+  return t.length <= max ? t : `${t.slice(0, max)}…`
 }
 
-function statusLabel(run: DebugRunLog): string {
-  if (run.status === 'running') return 'running'
-  if (run.status === 'timeout') return 'timeout'
-  if (run.status === 'error') return 'error'
-  return 'finished'
+function badgeClass(status: DebugRunLog['status']): string {
+  if (status === 'running') return 'badge-warning'
+  if (status === 'timeout') return 'badge-warning'
+  if (status === 'error') return 'badge-error'
+  if (status === 'cancelled') return 'badge-neutral'
+  return 'badge-success'
 }
 
-export function DebugPanel(props: {
-  chatId: ChatId
-  open: boolean
-}) {
+function Block(props: { label: string; children: string }) {
+  return (
+    <div>
+      <div className="text-xs font-semibold opacity-70">{props.label}</div>
+      <pre className="overflow-auto rounded-box border border-base-300 bg-base-300 p-3 font-mono text-xs">
+        {props.children}
+      </pre>
+    </div>
+  )
+}
+
+export function DebugPanel(props: { chatId: ChatId; open: boolean }) {
   const { chatId, open } = props
   const [runs, setRuns] = useState<DebugRunLog[]>([])
   const [loading, setLoading] = useState(false)
@@ -28,8 +35,7 @@ export function DebugPanel(props: {
     setLoading(true)
     setError(null)
     try {
-      const next = await window.api.debug.listRuns(chatId)
-      setRuns(next)
+      setRuns(await window.api.debug.listRuns(chatId))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -45,37 +51,31 @@ export function DebugPanel(props: {
   useEffect(() => {
     if (!open) return
     refresh().catch(() => undefined)
-    // Poll while open so "stuck" runs are visible immediately.
-    const id = window.setInterval(() => refresh().catch(() => undefined), 1000)
-    return () => window.clearInterval(id)
-  }, [open, refresh])
+    return window.api.events.onAgentRunStatus((evt) => {
+      if (evt.chatId !== chatId) return
+      refresh().catch(() => undefined)
+    })
+  }, [open, chatId, refresh])
 
   if (!open) return null
 
-  const badgeClass = (status: DebugRunLog['status']): string => {
-    if (status === 'running') return 'badge-warning'
-    if (status === 'error') return 'badge-error'
-    if (status === 'timeout') return 'badge-warning'
-    return 'badge-success'
-  }
-
   return (
-    <div className="border-b border-base-300 bg-base-100 p-4 space-y-3">
+    <div className="space-y-3 border-b border-base-300 bg-base-100 p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="text-sm font-semibold opacity-70">Debug</div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => refresh()} disabled={loading}>
+          <button className="btn btn-outline btn-sm" onClick={() => refresh()} disabled={loading}>
             {loading ? 'Refreshing…' : 'Refresh'}
-          </Button>
-          <Button variant="danger" size="sm" onClick={() => clear()} disabled={loading}>
+          </button>
+          <button className="btn btn-ghost btn-sm text-error" onClick={() => clear()} disabled={loading}>
             Clear
-          </Button>
+          </button>
         </div>
       </div>
 
       {error ? (
         <div className="alert alert-error">
-          <div className="font-mono text-xs whitespace-pre-wrap">{error}</div>
+          <div className="whitespace-pre-wrap font-mono text-xs">{error}</div>
         </div>
       ) : null}
 
@@ -87,14 +87,23 @@ export function DebugPanel(props: {
 
       <div className="space-y-2">
         {runs.map((r) => (
-          <details key={r.id} className="collapse collapse-arrow border border-base-300 bg-base-200" open={r.status === 'running'}>
+          <details
+            key={r.id}
+            className="collapse collapse-arrow border border-base-300 bg-base-200"
+            open={r.status === 'running'}
+          >
             <summary className="collapse-title">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`badge ${badgeClass(r.status)}`}>{statusLabel(r)}</span>
+                <span className={`badge ${badgeClass(r.status)}`}>{r.status}</span>
                 <span className="font-mono text-xs opacity-80">{r.provider}</span>
                 <span className="text-sm font-semibold">{r.participantDisplayName}</span>
+                <span className="badge badge-ghost badge-sm">access: {r.access}</span>
                 <span className="text-[11px] opacity-60">
-                  {new Date(r.tsStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  {new Date(r.tsStart).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
                 </span>
                 <span className="text-[11px] opacity-60">
                   {r.trigger === 'mention' ? `mention s${r.tagSessionIndex ?? '?'}` : 'manual'}
@@ -103,55 +112,24 @@ export function DebugPanel(props: {
             </summary>
 
             <div className="collapse-content space-y-3">
-              <div>
-                <div className="text-xs font-semibold opacity-70">Command</div>
-                <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">
-                  {[r.command, ...r.args].join(' ')}
-                </pre>
-              </div>
-
-              <div>
-                <div className="text-xs font-semibold opacity-70">cwd</div>
-                <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">{r.cwd}</pre>
-              </div>
+              <Block label="Command">{[r.command, ...r.args].join(' ')}</Block>
+              <Block label="cwd">{r.cwd}</Block>
 
               <div>
                 <div className="text-xs font-semibold opacity-70">Prompt (preview)</div>
-                <div className="text-[11px] opacity-60 mb-1">{r.promptLength.toLocaleString()} chars</div>
-                <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">{r.promptPreview}</pre>
-              </div>
-
-              {r.error ? (
-                <div>
-                  <div className="text-xs font-semibold opacity-70">Error</div>
-                  <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">{r.error}</pre>
-                </div>
-              ) : null}
-
-              {r.stdout ? (
-                <div>
-                  <div className="text-xs font-semibold opacity-70">stdout</div>
-                  <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">{short(r.stdout, 8000)}</pre>
-                </div>
-              ) : null}
-
-              {r.stderr ? (
-                <div>
-                  <div className="text-xs font-semibold opacity-70">stderr</div>
-                  <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">{short(r.stderr, 8000)}</pre>
-                </div>
-              ) : null}
-
-              <div>
-                <div className="text-xs font-semibold opacity-70">Exit</div>
-                <pre className="rounded-box bg-base-300 border border-base-300 p-3 font-mono text-xs overflow-auto">
-                  {JSON.stringify(
-                    { exitCode: r.exitCode ?? null, timedOut: r.timedOut ?? false, signal: r.signal ?? null },
-                    null,
-                    2,
-                  )}
+                <div className="mb-1 text-[11px] opacity-60">{r.promptLength.toLocaleString()} chars</div>
+                <pre className="overflow-auto rounded-box border border-base-300 bg-base-300 p-3 font-mono text-xs">
+                  {r.promptPreview}
                 </pre>
               </div>
+
+              {r.error ? <Block label="Error">{r.error}</Block> : null}
+              {r.stdout ? <Block label="stdout">{short(r.stdout)}</Block> : null}
+              {r.stderr ? <Block label="stderr">{short(r.stderr)}</Block> : null}
+
+              <Block label="Exit">
+                {JSON.stringify({ exitCode: r.exitCode ?? null, timedOut: r.timedOut ?? false }, null, 2)}
+              </Block>
             </div>
           </details>
         ))}

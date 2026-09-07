@@ -1,5 +1,5 @@
 import type { ChatId, ChatIndexEntry } from '../../../shared/types'
-import { cn } from '@/lib/utils'
+import { formatRelative } from '../../lib/time'
 
 export function ChatList(props: {
   chats: ChatIndexEntry[]
@@ -8,52 +8,40 @@ export function ChatList(props: {
 }) {
   const { chats, selectedChatId, onSelect } = props
 
-  return (
-    <div className="space-y-2">
-      {chats.length === 0 ? (
-        <div className="p-3">
-          <div className="alert">
-            <div>
-              <div className="font-semibold">No chats yet</div>
-              <div className="text-sm opacity-70">Create a chat to start a multi-agent conversation.</div>
-            </div>
+  if (chats.length === 0) {
+    return (
+      <div className="p-3">
+        <div className="alert">
+          <div>
+            <div className="font-semibold">No chats yet</div>
+            <div className="text-sm opacity-70">Create a chat to start a multi-agent conversation.</div>
           </div>
         </div>
-      ) : null}
+      </div>
+    )
+  }
 
-      {chats.length > 0 ? (
-        <ul className="space-y-2">
-          {chats.map((c) => {
-            const active = selectedChatId === c.id
-            return (
-              <li key={c.id} className="list-none">
-                <button
-                  className={cn(
-                    'w-full rounded-box border border-base-300 bg-base-100 p-3 text-left transition-all',
-                    'hover:bg-base-200 hover:border-base-content/25 hover:shadow',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                    active && 'border-primary/60 bg-primary/5 shadow',
-                  )}
-                  onClick={() => onSelect(c.id)}
-                  title={c.title}
-                >
-                  <div className="flex w-full min-w-0 flex-col gap-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium truncate">{c.title}</span>
-                      <span className="text-[11px] opacity-60 shrink-0">
-                        {new Date(c.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                    <div className="text-[11px] opacity-60">
-                      {new Date(c.updatedAt).toLocaleDateString()}
-                    </div>
-                  </div>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      ) : null}
-    </div>
+  return (
+    <ul className="space-y-2">
+      {chats.map((c) => {
+        const active = selectedChatId === c.id
+        return (
+          <li key={c.id} className="list-none">
+            <button
+              className={`w-full rounded-box border p-3 text-left transition-all hover:bg-base-200 hover:shadow ${
+                active ? 'border-primary bg-primary/10 shadow' : 'border-base-300 bg-base-100'
+              }`}
+              onClick={() => onSelect(c.id)}
+              title={c.title}
+            >
+              <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium">{c.title}</span>
+                <span className="shrink-0 text-[11px] opacity-60">{formatRelative(c.updatedAt)}</span>
+              </div>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

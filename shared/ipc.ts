@@ -1,10 +1,17 @@
 import type {
+  AgentRunOptions,
+  AgentRunStatusEvent,
   Chat,
   ChatId,
   ChatIndexEntry,
   CreateChatInput,
+  DebugRunLog,
   ListMessagesInput,
+  MentionStateEvent,
   Message,
+  MessageAppendedEvent,
+  ProviderAvailability,
+  UpdateChatInput,
 } from './types'
 
 export const IpcChannels = {
@@ -12,49 +19,57 @@ export const IpcChannels = {
   ChatsCreate: 'chats:create',
   ChatsGet: 'chats:get',
   ChatsUpdate: 'chats:update',
+  ChatsDelete: 'chats:delete',
   MessagesList: 'messages:list',
   MessagesAppendUser: 'messages:appendUser',
   MessagesAppended: 'messages:appended',
   MessagesDelete: 'messages:delete',
   AgentsRun: 'agents:run',
+  AgentsCancel: 'agents:cancel',
   AgentRunStatus: 'agents:runStatus',
   MentionsResume: 'mentions:resume',
   MentionState: 'mentions:state',
   DialogPickDirectory: 'dialog:pickDirectory',
   DebugRunsList: 'debug:runs:list',
   DebugRunsClear: 'debug:runs:clear',
+  ProvidersCheck: 'providers:check',
 } as const
-
-export type IpcChannel = typeof IpcChannels[keyof typeof IpcChannels]
 
 export interface RendererApi {
   chats: {
     list(): Promise<ChatIndexEntry[]>
     create(input: CreateChatInput): Promise<Chat>
     get(chatId: ChatId): Promise<Chat>
-    update(input: import('./types').UpdateChatInput): Promise<Chat>
+    update(input: UpdateChatInput): Promise<Chat>
+    delete(chatId: ChatId): Promise<void>
   }
   messages: {
     list(input: ListMessagesInput): Promise<Message[]>
-    appendUser(chatId: ChatId, text: string): Promise<import('./types').RunBatchResult>
+    appendUser(chatId: ChatId, text: string): Promise<Message>
     delete(chatId: ChatId, messageId: string): Promise<void>
   }
   agents: {
-    run(chatId: ChatId, participantId: string, opts?: { trigger?: 'manual' | 'mention'; triggeredByMessageId?: string; tagSessionIndex?: number }): Promise<import('./types').RunBatchResult>
+    /** Starts the run and resolves with the agent's message once the CLI finishes. */
+    run(chatId: ChatId, participantId: string, opts?: AgentRunOptions): Promise<Message>
+    /** Kills every CLI process currently running for this chat (including mention fan-out). */
+    cancel(chatId: ChatId): Promise<void>
   }
   mentions: {
-    resume(chatId: ChatId): Promise<import('./types').RunBatchResult>
+    resume(chatId: ChatId): Promise<void>
   }
   dialog: {
     pickDirectory(): Promise<string | null>
   }
   debug: {
-    listRuns(chatId: ChatId): Promise<import('./types').DebugRunLog[]>
+    listRuns(chatId: ChatId): Promise<DebugRunLog[]>
     clearRuns(chatId: ChatId): Promise<void>
   }
+  providers: {
+    check(): Promise<ProviderAvailability>
+  }
   events: {
-    onAgentRunStatus(cb: (evt: import('./types').AgentRunStatusEvent) => void): () => void
-    onMessageAppended(cb: (evt: import('./types').MessageAppendedEvent) => void): () => void
-    onMentionState(cb: (evt: import('./types').MentionStateEvent) => void): () => void
+    onAgentRunStatus(cb: (evt: AgentRunStatusEvent) => void): () => void
+    onMessageAppended(cb: (evt: MessageAppendedEvent) => void): () => void
+    onMentionState(cb: (evt: MentionStateEvent) => void): () => void
   }
 }

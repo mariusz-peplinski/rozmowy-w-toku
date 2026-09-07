@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises'
-import path from 'node:path'
 import type {
   Chat,
   ChatId,
@@ -7,234 +6,143 @@ import type {
   CreateChatInput,
   Message,
   Participant,
+  ParticipantInput,
   UpdateChatInput,
 } from '../../../shared/types'
-import { chatDir, chatMessagesFile, chatMetaFile, getDataPaths } from '../data/paths'
-import { appendJsonlLine, ensureDir, pathExists, readJsonFile, readJsonlFile, writeJsonFileAtomic } from '../util/fsUtil'
+import { chatDir, chatMessagesFile, chatMetaFile, chatsIndexFile } from '../data/paths'
+import { appendJsonlLine, ensureDir, pathExists, readJsonFile, readJsonlFile, writeJsonFileAtomic, writeTextFileAtomic } from '../util/fsUtil'
 import { newId, nowIso } from '../util/ids'
+import { rewriteMentions, type MentionRewrite } from '../mentions/mentionParser'
 
-type ChatsIndexFile = {
-  version: 1
-  chats: ChatIndexEntry[]
+type ChatsIndexFile = { version: 1; chats: ChatIndexEntry[] }
+
+type MessageDeleteEvent = { kind: 'delete'; id: string; ts: string; targetMessageId: string }
+
+function isDeleteEvent(x: unknown): x is MessageDeleteEvent {
+  return typeof x === 'object' && x !== null && (x as { kind?: unknown }).kind === 'delete'
 }
 
 function slugifyHandle(displayName: string): string {
-  const base = displayName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '')
+  const base = displayName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
   return base || 'agent'
 }
 
-function uniqueHandles(participants: Array<Pick<Participant, 'displayName'>>): string[] {
+function assignHandles(participants: ParticipantInput[]): Participant[] {
   const used = new Map<string, number>()
-  const handles: string[] = []
-  for (const p of participants) {
-    const base = slugifyHandle(p.displayName)
-    const count = used.get(base) ?? 0
-    used.set(base, count + 1)
-    handles.push(count === 0 ? base : `${base}-${count + 1}`)
-  }
-  return handles
-}
-
-type MessageDeleteEvent = {
-  kind: 'delete'
-  id: string
-  ts: string
-  targetMessageId: string
-}
-
-function isDeleteEvent(x: unknown): x is MessageDeleteEvent {
-  if (typeof x !== 'object' || x === null) return false
-  return 'kind' in x && (x as { kind?: unknown }).kind === 'delete'
-}
-
-type MentionRewrite = {
-  oldHandle: string
-  oldDisplayName: string
-  newHandle: string
-  newDisplayName: string
-}
-
-type MentionTokenRewrite = {
-  token: string
-  tokenLower: string
-  replaceWith: string
-}
-
-function isBoundaryChar(ch: string): boolean {
-  return /\s|[([{'"`]|[.,;:!?]/.test(ch)
-}
-
-function rewriteMentionsInText(text: string, rewrites: MentionRewrite[]): string {
-  const tokenRewrites: MentionTokenRewrite[] = []
-  for (const r of rewrites) {
-    if (r.oldHandle && r.oldHandle !== r.newHandle) {
-      tokenRewrites.push({
-        token: `@${r.oldHandle}`,
-        tokenLower: `@${r.oldHandle}`.toLowerCase(),
-        replaceWith: `@${r.newHandle}`,
-      })
+  return participants.map((p, i) => {
+    const displayName = p.displayName.trim() || `Agent ${i + 1}`
+    const base = slugifyHandle(displayName)
+    const n = used.get(base) ?? 0
+    used.set(base, n + 1)
+    return {
+      id: p.id ?? newId('a'),
+      type: p.type,
+      displayName,
+      handle: n === 0 ? base : `${base}-${n + 1}`,
+      colorHex: p.colorHex,
+      persona: p.persona,
+      model: p.model?.trim() || undefined,
+      access: p.access,
+      workspaceDir: p.workspaceDir?.trim() || undefined,
     }
-    if (r.oldDisplayName.trim() && r.oldDisplayName !== r.newDisplayName) {
-      tokenRewrites.push({
-        token: `@${r.oldDisplayName.trim()}`,
-        tokenLower: `@${r.oldDisplayName.trim()}`.toLowerCase(),
-        replaceWith: `@${r.newDisplayName.trim()}`,
-      })
+  })
+}
+
+/** Pre-2026 chats stored `roaming: {enabled, workspaceDir, mode}` instead of `access`/`workspaceDir`. */
+type LegacyParticipant = Participant & { roaming?: { enabled: boolean; workspaceDir?: string } }
+
+function migrateChat(chat: Chat): Chat {
+  let changed = false
+  const participants = (chat.participants as LegacyParticipant[]).map((p) => {
+    let next: LegacyParticipant = p
+    // Gemini CLI was dropped (personal Google accounts moved to Antigravity, same models).
+    if ((next.type as string) === 'gemini') {
+      changed = true
+      next = { ...next, type: 'agy' }
     }
-  }
-
-  if (tokenRewrites.length === 0) return text
-  tokenRewrites.sort((a, b) => b.token.length - a.token.length)
-
-  const lower = text.toLowerCase()
-  let out = ''
-  let cursor = 0
-
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] !== '@') continue
-    if (i > 0 && !isBoundaryChar(text[i - 1]!)) continue
-
-    let matched: MentionTokenRewrite | null = null
-    for (const c of tokenRewrites) {
-      if (!lower.startsWith(c.tokenLower, i)) continue
-      const end = i + c.token.length
-      if (end < text.length && !isBoundaryChar(text[end]!)) continue
-      matched = c
-      break
-    }
-    if (!matched) continue
-
-    out += text.slice(cursor, i)
-    out += matched.replaceWith
-    i += matched.token.length - 1
-    cursor = i + 1
-  }
-
-  if (cursor === 0) return text
-  out += text.slice(cursor)
-  return out
+    if (!next.roaming) return next
+    changed = true
+    const { roaming, ...rest } = next
+    return {
+      ...rest,
+      access: roaming.enabled ? 'write' : 'none',
+      workspaceDir: roaming.enabled ? roaming.workspaceDir : undefined,
+    } satisfies Participant
+  })
+  return changed ? { ...chat, participants } : chat
 }
 
 export class ChatStore {
-  private readonly chatsRoot: string
-  private readonly chatsIndexFile: string
+  private readonly indexFile: string
 
-  constructor(userDataPath: string) {
-    const paths = getDataPaths(userDataPath)
-    this.chatsRoot = paths.chatsRoot
-    this.chatsIndexFile = paths.chatsIndexFile
+  constructor(private readonly chatsRoot: string) {
+    this.indexFile = chatsIndexFile(chatsRoot)
   }
 
   async init(): Promise<void> {
     await ensureDir(this.chatsRoot)
-    if (!(await pathExists(this.chatsIndexFile))) {
-      const empty: ChatsIndexFile = { version: 1, chats: [] }
-      await writeJsonFileAtomic(this.chatsIndexFile, empty)
-    }
+    if (!(await pathExists(this.indexFile))) await this.writeIndex({ version: 1, chats: [] })
   }
 
   async listChats(): Promise<ChatIndexEntry[]> {
     const idx = await this.readIndex()
-    // Sort by most recently updated for sidebar UX.
     return [...idx.chats].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
   async getChat(chatId: ChatId): Promise<Chat> {
-    return readJsonFile<Chat>(chatMetaFile(this.chatsRoot, chatId))
+    return migrateChat(await readJsonFile<Chat>(chatMetaFile(this.chatsRoot, chatId)))
   }
 
   async createChat(input: CreateChatInput): Promise<Chat> {
-    const chatId = newId('c')
-    const createdAt = nowIso()
-    const title = (input.title?.trim() || `New chat ${new Date().toLocaleDateString()}`).trim()
-
-    const handles = uniqueHandles(input.participants)
-    const participants: Participant[] = input.participants.map((p, i) => ({
-      id: newId('a'),
-      type: p.type,
-      displayName: p.displayName.trim() || `Agent ${i + 1}`,
-      handle: handles[i],
-      colorHex: p.colorHex,
-      persona: p.persona,
-      roaming: p.roaming,
-    }))
-
+    const now = nowIso()
     const chat: Chat = {
-      id: chatId,
-      title,
-      createdAt,
-      updatedAt: createdAt,
+      id: newId('c'),
+      title: input.title?.trim() || `New chat ${new Date().toLocaleDateString()}`,
+      createdAt: now,
+      updatedAt: now,
       context: input.context,
-      participants,
+      workspaceDir: input.workspaceDir?.trim() || undefined,
+      participants: assignHandles(input.participants.map((p) => ({ ...p, id: undefined }))),
     }
 
-    const dir = chatDir(this.chatsRoot, chatId)
-    await ensureDir(dir)
-    await writeJsonFileAtomic(chatMetaFile(this.chatsRoot, chatId), chat)
-    await fs.writeFile(chatMessagesFile(this.chatsRoot, chatId), '', 'utf8')
-
-    await this.upsertIndexEntry({
-      id: chatId,
-      title,
-      createdAt,
-      updatedAt: createdAt,
-    })
-
+    await ensureDir(chatDir(this.chatsRoot, chat.id))
+    await writeJsonFileAtomic(chatMetaFile(this.chatsRoot, chat.id), chat)
+    await fs.writeFile(chatMessagesFile(this.chatsRoot, chat.id), '', 'utf8')
+    await this.upsertIndexEntry(chat)
     return chat
   }
 
   async updateChat(input: UpdateChatInput): Promise<Chat> {
     const existing = await this.getChat(input.chatId)
-    const updatedAt = nowIso()
-    const normalizedParticipants = input.participants.map((p, i) => ({
-      ...p,
-      displayName: p.displayName.trim() || `Agent ${i + 1}`,
-    }))
-    const handles = uniqueHandles(normalizedParticipants)
-    const participants: Participant[] = normalizedParticipants.map((p, i) => ({
-      ...p,
-      handle: handles[i]!,
-    }))
+    const participants = assignHandles(input.participants)
 
     const oldById = new Map(existing.participants.map((p) => [p.id, p]))
     const rewrites: MentionRewrite[] = []
     for (const p of participants) {
       const old = oldById.get(p.id)
-      if (!old) continue
-      if (old.handle === p.handle && old.displayName === p.displayName) continue
-      rewrites.push({
-        oldHandle: old.handle,
-        oldDisplayName: old.displayName,
-        newHandle: p.handle,
-        newDisplayName: p.displayName,
-      })
+      if (!old || (old.handle === p.handle && old.displayName === p.displayName)) continue
+      rewrites.push({ oldHandle: old.handle, oldDisplayName: old.displayName, newHandle: p.handle, newDisplayName: p.displayName })
     }
+    if (rewrites.length > 0) await this.rewriteMentionsInMessages(existing.id, rewrites)
 
     const next: Chat = {
       ...existing,
       title: input.title.trim() || existing.title,
       context: input.context,
+      workspaceDir: input.workspaceDir?.trim() || undefined,
       participants,
-      updatedAt,
+      updatedAt: nowIso(),
     }
-
-    if (rewrites.length > 0) {
-      await this.rewriteMentionsInMessages(existing.id, rewrites)
-    }
-
-    await writeJsonFileAtomic(chatMetaFile(this.chatsRoot, existing.id), next)
-    await this.upsertIndexEntry({
-      id: next.id,
-      title: next.title,
-      createdAt: next.createdAt,
-      updatedAt: next.updatedAt,
-    })
-
+    await writeJsonFileAtomic(chatMetaFile(this.chatsRoot, next.id), next)
+    await this.upsertIndexEntry(next)
     return next
+  }
+
+  async deleteChat(chatId: ChatId): Promise<void> {
+    const idx = await this.readIndex()
+    idx.chats = idx.chats.filter((c) => c.id !== chatId)
+    await this.writeIndex(idx)
+    await fs.rm(chatDir(this.chatsRoot, chatId), { recursive: true, force: true })
   }
 
   async appendMessage(chatId: ChatId, message: Message): Promise<void> {
@@ -243,12 +151,7 @@ export class ChatStore {
   }
 
   async deleteMessage(chatId: ChatId, messageId: string): Promise<void> {
-    const evt: MessageDeleteEvent = {
-      kind: 'delete',
-      id: newId('del'),
-      ts: nowIso(),
-      targetMessageId: messageId,
-    }
+    const evt: MessageDeleteEvent = { kind: 'delete', id: newId('del'), ts: nowIso(), targetMessageId: messageId }
     await appendJsonlLine(chatMessagesFile(this.chatsRoot, chatId), evt)
     await this.touchChatIndex(chatId, evt.ts)
   }
@@ -260,60 +163,50 @@ export class ChatStore {
     const deleted = new Set<string>()
     const messages: Message[] = []
     for (const item of all) {
-      if (isDeleteEvent(item)) {
-        deleted.add(item.targetMessageId)
-      } else {
-        messages.push(item)
-      }
+      if (isDeleteEvent(item)) deleted.add(item.targetMessageId)
+      else messages.push(item)
     }
-
-    const filtered = messages.filter((m) => !deleted.has(m.id))
-    if (filtered.length <= limit) return filtered
-    return filtered.slice(filtered.length - limit)
+    const kept = messages.filter((m) => !deleted.has(m.id))
+    return kept.length <= limit ? kept : kept.slice(kept.length - limit)
   }
 
-  private async readIndex(): Promise<ChatsIndexFile> {
-    return readJsonFile<ChatsIndexFile>(this.chatsIndexFile)
+  private readIndex(): Promise<ChatsIndexFile> {
+    return readJsonFile<ChatsIndexFile>(this.indexFile)
   }
 
-  private async writeIndex(idx: ChatsIndexFile): Promise<void> {
-    await writeJsonFileAtomic(this.chatsIndexFile, idx)
+  private writeIndex(idx: ChatsIndexFile): Promise<void> {
+    return writeJsonFileAtomic(this.indexFile, idx)
   }
 
-  private async upsertIndexEntry(entry: ChatIndexEntry): Promise<void> {
+  private async upsertIndexEntry(chat: Chat): Promise<void> {
+    const entry: ChatIndexEntry = { id: chat.id, title: chat.title, createdAt: chat.createdAt, updatedAt: chat.updatedAt }
     const idx = await this.readIndex()
-    const existing = idx.chats.findIndex((c) => c.id === entry.id)
-    if (existing >= 0) idx.chats[existing] = entry
+    const i = idx.chats.findIndex((c) => c.id === entry.id)
+    if (i >= 0) idx.chats[i] = entry
     else idx.chats.push(entry)
     await this.writeIndex(idx)
   }
 
   private async touchChatIndex(chatId: ChatId, updatedAt: string): Promise<void> {
     const idx = await this.readIndex()
-    const existing = idx.chats.find((c) => c.id === chatId)
-    if (!existing) return
-    existing.updatedAt = updatedAt
+    const entry = idx.chats.find((c) => c.id === chatId)
+    if (!entry) return
+    entry.updatedAt = updatedAt
     await this.writeIndex(idx)
   }
 
   private async rewriteMentionsInMessages(chatId: ChatId, rewrites: MentionRewrite[]): Promise<void> {
     const file = chatMessagesFile(this.chatsRoot, chatId)
     if (!(await pathExists(file))) return
-
     const all = await readJsonlFile<Message | MessageDeleteEvent>(file)
     let changed = false
     const rewritten = all.map((item) => {
       if (isDeleteEvent(item)) return item
-      const nextText = rewriteMentionsInText(item.text, rewrites)
-      if (nextText === item.text) return item
+      const text = rewriteMentions(item.text, rewrites)
+      if (text === item.text) return item
       changed = true
-      return { ...item, text: nextText }
+      return { ...item, text }
     })
-    if (!changed) return
-
-    const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${Date.now()}`)
-    const raw = rewritten.map((line) => JSON.stringify(line)).join('\n') + '\n'
-    await fs.writeFile(tmp, raw, 'utf8')
-    await fs.rename(tmp, file)
+    if (changed) await writeTextFileAtomic(file, rewritten.map((l) => JSON.stringify(l)).join('\n') + '\n')
   }
 }

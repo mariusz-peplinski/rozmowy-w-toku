@@ -1,147 +1,91 @@
 import type { ChatId, Message, Participant, ParticipantId } from '../../../shared/types'
 import type { ChatStore } from '../store/chatStore'
-import type { AgentService } from '../agents/agentService'
+import { AgentService, TRANSCRIPT_MESSAGE_LIMIT } from '../agents/agentService'
 import { extractMentionedParticipantIds } from './mentionParser'
 
+/** Max mention-triggered rounds before pausing and asking the user to continue. */
+export const MAX_MENTION_SESSIONS = 3
+
+type Triggers = Map<ParticipantId, string>
+
+/**
+ * Turns @mentions into agent runs. Each round runs every mentioned agent in parallel against the same
+ * transcript snapshot and appends replies as they arrive; replies that mention someone start the next round.
+ */
 export class MentionEngine {
-  private readonly chatStore: ChatStore
-  private readonly agentService: AgentService
-  private readonly onMessageAppended?: (chatId: ChatId, message: Message) => void
-  private readonly onMentionState?: (chatId: ChatId, paused: boolean, pendingParticipantIds: ParticipantId[]) => void
-  private readonly perChatQueue = new Map<string, Promise<unknown>>()
-  private readonly pendingByChat = new Map<string, Map<ParticipantId, string>>()
+  private readonly perChatQueue = new Map<ChatId, Promise<unknown>>()
+  private readonly pendingByChat = new Map<ChatId, Triggers>()
 
-  constructor(opts: {
-    chatStore: ChatStore
-    agentService: AgentService
-    onMessageAppended?: (chatId: ChatId, message: Message) => void
-    onMentionState?: (chatId: ChatId, paused: boolean, pendingParticipantIds: ParticipantId[]) => void
-  }) {
-    this.chatStore = opts.chatStore
-    this.agentService = opts.agentService
-    this.onMessageAppended = opts.onMessageAppended
-    this.onMentionState = opts.onMentionState
-  }
+  constructor(
+    private readonly opts: {
+      chatStore: ChatStore
+      agentService: AgentService
+      onMessageAppended: (chatId: ChatId, message: Message) => void
+      onMentionState: (chatId: ChatId, paused: boolean, pendingParticipantIds: ParticipantId[]) => void
+    },
+  ) {}
 
-  /**
-   * Runs up to 3 mention-triggered sessions (rounds).
-   * Each session runs triggered agents in parallel against a transcript snapshot,
-   * and appends each reply as soon as it completes.
-   */
-  async runFromTriggerMessage(
-    chatId: ChatId,
-    triggerMessage: Message,
-    maxSessions = 3,
-  ): Promise<{ appended: Message[]; paused: boolean; pendingParticipantIds: ParticipantId[] }> {
-    // Any new user/agent action supersedes a previous "paused" mention chain.
+  runFromTriggerMessage(chatId: ChatId, trigger: Message): Promise<void> {
+    // Any new user/agent action supersedes a previously paused chain.
     this.pendingByChat.delete(chatId)
-    this.onMentionState?.(chatId, false, [])
-    return this.enqueue(chatId, () => this.runFromTriggerMessageInternal(chatId, triggerMessage, maxSessions))
+    this.opts.onMentionState(chatId, false, [])
+    return this.enqueue(chatId, async () => {
+      const chat = await this.opts.chatStore.getChat(chatId)
+      await this.runSessions(chatId, chat.participants, this.triggersFrom(trigger, chat.participants))
+    })
   }
 
-  async resume(chatId: ChatId, maxSessions = 3): Promise<{ appended: Message[]; paused: boolean; pendingParticipantIds: ParticipantId[] }> {
-    return this.enqueue(chatId, () => this.resumeInternal(chatId, maxSessions))
+  resume(chatId: ChatId): Promise<void> {
+    return this.enqueue(chatId, async () => {
+      const pending = this.pendingByChat.get(chatId)
+      if (!pending?.size) return
+      this.pendingByChat.delete(chatId)
+      const chat = await this.opts.chatStore.getChat(chatId)
+      await this.runSessions(chatId, chat.participants, pending)
+    })
   }
 
-  private async resumeInternal(chatId: ChatId, maxSessions: number): Promise<{ appended: Message[]; paused: boolean; pendingParticipantIds: ParticipantId[] }> {
-    const pending = this.pendingByChat.get(chatId)
-    if (!pending || pending.size === 0) return { appended: [], paused: false, pendingParticipantIds: [] }
-
-    const chat = await this.chatStore.getChat(chatId)
-    const currentTriggers = new Map<ParticipantId, string>(pending)
-    this.pendingByChat.delete(chatId)
-
-    return this.runSessions(chatId, chat, currentTriggers, maxSessions)
-  }
-
-  private async runFromTriggerMessageInternal(
-    chatId: ChatId,
-    triggerMessage: Message,
-    maxSessions: number,
-  ): Promise<{ appended: Message[]; paused: boolean; pendingParticipantIds: ParticipantId[] }> {
-    const chat = await this.chatStore.getChat(chatId)
-
-    const currentTriggers = new Map<ParticipantId, string>()
-    const initialMentioned = extractMentionedParticipantIds(triggerMessage.text, chat.participants)
-    for (const pid of initialMentioned) {
-      if (triggerMessage.authorKind === 'agent' && triggerMessage.authorId === pid) continue
-      currentTriggers.set(pid, triggerMessage.id)
+  private triggersFrom(message: Message, participants: Participant[]): Triggers {
+    const triggers: Triggers = new Map()
+    for (const pid of extractMentionedParticipantIds(message.text, participants)) {
+      if (message.authorKind === 'agent' && message.authorId === pid) continue // self-mentions never loop
+      triggers.set(pid, message.id)
     }
-
-    return this.runSessions(chatId, chat, currentTriggers, maxSessions)
+    return triggers
   }
 
-  private async runSessions(
-    chatId: ChatId,
-    chat: { participants: Participant[] },
-    currentTriggersInput: Map<ParticipantId, string>,
-    maxSessions: number,
-  ): Promise<{ appended: Message[]; paused: boolean; pendingParticipantIds: ParticipantId[] }> {
-    const appended: Message[] = []
-    let currentTriggers = currentTriggersInput
+  private async runSessions(chatId: ChatId, participants: Participant[], initial: Triggers): Promise<void> {
+    let triggers = initial
+    for (let session = 1; session <= MAX_MENTION_SESSIONS && triggers.size > 0; session++) {
+      const snapshot = await this.opts.chatStore.listMessages(chatId, TRANSCRIPT_MESSAGE_LIMIT)
+      const next: Triggers = new Map()
 
-    for (let sessionIndex = 1; sessionIndex <= maxSessions; sessionIndex++) {
-      if (currentTriggers.size === 0) break
-
-      const snapshot = await this.chatStore.listMessages(chatId, 200)
-
-      const triggersThisSession = [...currentTriggers.entries()]
-      const pending = triggersThisSession.map(([participantId, triggeredByMessageId]) => {
-        const promise =
-          this.agentService.buildAgentMessage({
+      await Promise.all(
+        [...triggers].map(async ([participantId, triggeredByMessageId]) => {
+          const reply = await this.opts.agentService.buildAgentMessage({
             chatId,
             participantId,
             messagesSnapshot: snapshot,
-            runOpts: {
-              trigger: 'mention',
-              triggeredByMessageId,
-              tagSessionIndex: sessionIndex,
-            },
+            runOpts: { trigger: 'mention', triggeredByMessageId, tagSessionIndex: session },
           })
-        return { promise }
-      })
-
-      const replies: Message[] = []
-      const remaining = [...pending]
-      while (remaining.length > 0) {
-        const raced = await Promise.race(
-          remaining.map((p) =>
-            p.promise.then((msg) => ({ pending: p, msg })),
-          ),
-        )
-        const idx = remaining.indexOf(raced.pending)
-        if (idx >= 0) remaining.splice(idx, 1)
-
-        await this.chatStore.appendMessage(chatId, raced.msg)
-        appended.push(raced.msg)
-        replies.push(raced.msg)
-        this.onMessageAppended?.(chatId, raced.msg)
-      }
-
-      const nextTriggers = new Map<ParticipantId, string>()
-      for (const reply of replies) {
-        const mentioned = extractMentionedParticipantIds(reply.text, chat.participants)
-        for (const pid of mentioned) {
-          // Ignore self-mentions to reduce accidental infinite loops.
-          if (reply.authorKind === 'agent' && reply.authorId === pid) continue
-          if (!nextTriggers.has(pid)) nextTriggers.set(pid, reply.id)
-        }
-      }
-
-      currentTriggers = nextTriggers
+          await this.opts.chatStore.appendMessage(chatId, reply)
+          this.opts.onMessageAppended(chatId, reply)
+          if (reply.meta.error) return
+          for (const [pid, mid] of this.triggersFrom(reply, participants)) if (!next.has(pid)) next.set(pid, mid)
+        }),
+      )
+      triggers = next
     }
 
-    const paused = currentTriggers.size > 0
-    if (paused) this.pendingByChat.set(chatId, currentTriggers)
-    this.onMentionState?.(chatId, paused, [...currentTriggers.keys()])
-
-    return { appended, paused, pendingParticipantIds: [...currentTriggers.keys()] }
+    const paused = triggers.size > 0
+    if (paused) this.pendingByChat.set(chatId, triggers)
+    this.opts.onMentionState(chatId, paused, [...triggers.keys()])
   }
 
-  private enqueue<T>(chatId: string, fn: () => Promise<T>): Promise<T> {
+  private enqueue(chatId: ChatId, fn: () => Promise<void>): Promise<void> {
     const prev = this.perChatQueue.get(chatId) ?? Promise.resolve()
     const next = prev.then(fn, fn)
-    this.perChatQueue.set(chatId, next as Promise<unknown>)
+    this.perChatQueue.set(chatId, next)
     next.finally(() => {
       if (this.perChatQueue.get(chatId) === next) this.perChatQueue.delete(chatId)
     }).catch(() => undefined)

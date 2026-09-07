@@ -1,44 +1,52 @@
-import type { AgentRunOptions, ChatId, Message, ParticipantId } from '../../../shared/types'
+import type {
+  AgentRunOptions,
+  AgentRunStatus,
+  AgentRunStatusEvent,
+  Chat,
+  ChatId,
+  DebugRunLog,
+  Message,
+  Participant,
+  ParticipantId,
+} from '../../../shared/types'
+import { PROVIDERS } from '../../../shared/providers'
 import { buildAgentPrompt } from './prompt'
-import { runProviderDetailed } from '../providers/providers'
-import { chatWorkspaceDir, getDataPaths } from '../data/paths'
+import { buildProviderCommand, TIMEOUT_MS, TRANSCRIPT_BUDGET_CHARS } from '../providers/providers'
+import { runProcess, type RunningProcess } from '../providers/runProcess'
+import { resolveCommand } from '../util/resolveCommand'
+import { chatWorkspaceDir } from '../data/paths'
 import { ensureDir } from '../util/fsUtil'
 import { newId, nowIso } from '../util/ids'
 import type { ChatStore } from '../store/chatStore'
 import type { DebugLogStore } from '../debug/debugLogStore'
-import type { DebugRunLog } from '../../../shared/types'
+
+export const TRANSCRIPT_MESSAGE_LIMIT = 200
 
 export class AgentService {
-  private readonly userDataPath: string
-  private readonly chatStore: ChatStore
-  private readonly chatsRoot: string
-  private readonly debugLogStore?: DebugLogStore
-  private readonly onRunStatus?: (evt: import('../../../shared/types').AgentRunStatusEvent) => void
+  private readonly running = new Map<string, { chatId: ChatId; proc: RunningProcess }>()
 
-  constructor(opts: {
-    userDataPath: string
-    chatStore: ChatStore
-    debugLogStore?: DebugLogStore
-    onRunStatus?: (evt: import('../../../shared/types').AgentRunStatusEvent) => void
-  }) {
-    this.userDataPath = opts.userDataPath
-    this.chatStore = opts.chatStore
-    this.chatsRoot = getDataPaths(this.userDataPath).chatsRoot
-    this.debugLogStore = opts.debugLogStore
-    this.onRunStatus = opts.onRunStatus
-  }
+  constructor(
+    private readonly opts: {
+      chatsRoot: string
+      chatStore: ChatStore
+      debugLogStore: DebugLogStore
+      onRunStatus: (evt: AgentRunStatusEvent) => void
+    },
+  ) {}
 
+  /** Runs one agent against a fresh transcript and appends the reply. */
   async runAgent(chatId: ChatId, participantId: ParticipantId, runOpts: AgentRunOptions = {}): Promise<Message> {
-    const chat = await this.chatStore.getChat(chatId)
-    const participant = chat.participants.find((p) => p.id === participantId)
-    if (!participant) throw new Error(`Unknown participant: ${participantId}`)
-
-    const messages = await this.chatStore.listMessages(chatId, 200)
+    const messages = await this.opts.chatStore.listMessages(chatId, TRANSCRIPT_MESSAGE_LIMIT)
     const msg = await this.buildAgentMessage({ chatId, participantId, messagesSnapshot: messages, runOpts })
-    await this.chatStore.appendMessage(chatId, msg)
+    await this.opts.chatStore.appendMessage(chatId, msg)
     return msg
   }
 
+  cancelChat(chatId: ChatId): void {
+    for (const [, r] of this.running) if (r.chatId === chatId) r.proc.cancel()
+  }
+
+  /** Runs the CLI and returns the reply as a message, without persisting it. */
   async buildAgentMessage(opts: {
     chatId: ChatId
     participantId: ParticipantId
@@ -46,132 +54,103 @@ export class AgentService {
     runOpts: AgentRunOptions
   }): Promise<Message> {
     const { chatId, participantId, messagesSnapshot, runOpts } = opts
-
-    const chat = await this.chatStore.getChat(chatId)
+    const chat = await this.opts.chatStore.getChat(chatId)
     const participant = chat.participants.find((p) => p.id === participantId)
     if (!participant) throw new Error(`Unknown participant: ${participantId}`)
 
-    const prompt = buildAgentPrompt({ chat, participant, messages: messagesSnapshot })
-
-    const defaultWorkDir = chatWorkspaceDir(this.chatsRoot, chatId)
-    await ensureDir(defaultWorkDir)
-
-    const roamingWorkDir = participant.roaming.enabled ? participant.roaming.workspaceDir : undefined
-
-    let text: string
     const runId = newId('run')
-    let debugRun: DebugRunLog | undefined
+    const cwd = await this.workingDir(chat, participant)
+    const prompt = buildAgentPrompt({
+      chat,
+      participant,
+      messages: messagesSnapshot,
+      transcriptBudgetChars: TRANSCRIPT_BUDGET_CHARS[participant.type],
+    })
+    const cmd = buildProviderCommand(participant, prompt, cwd)
+    const timeoutMs = TIMEOUT_MS[participant.access]
+    const promptText = `${prompt.system}\n\n${prompt.user}`
+
+    const log: DebugRunLog = {
+      id: runId,
+      chatId,
+      participantId: participant.id,
+      participantDisplayName: participant.displayName,
+      provider: participant.type,
+      trigger: runOpts.trigger ?? 'manual',
+      tagSessionIndex: runOpts.tagSessionIndex,
+      status: 'running',
+      tsStart: nowIso(),
+      command: cmd.command,
+      args: cmd.args,
+      cwd,
+      timeoutMs,
+      access: participant.access,
+      promptLength: promptText.length,
+      promptPreview: promptText.slice(0, 4000),
+    }
+    const publish = (status: AgentRunStatus) => {
+      this.opts.debugLogStore.upsertRun(chatId, { ...log, status })
+      this.opts.onRunStatus({ runId, chatId, participantId: participant.id, status, ts: nowIso() })
+    }
+    publish('running')
+
+    let text = ''
+    let status: AgentRunStatus = 'finished'
+    let durationMs: number | undefined
+
     try {
-      const detailed = await runProviderDetailed({
-        type: participant.type,
-        prompt,
-        roaming: participant.roaming,
-        defaultWorkDir,
-        roamingWorkDir,
-        onStart: (info) => {
-          const started: DebugRunLog = {
-            id: runId,
-            chatId,
-            participantId: participant.id,
-            participantDisplayName: participant.displayName,
-            provider: participant.type,
-            trigger: runOpts.trigger ?? 'manual',
-            triggeredByMessageId: runOpts.triggeredByMessageId,
-            tagSessionIndex: runOpts.tagSessionIndex,
-            status: 'running',
-            tsStart: nowIso(),
-            command: info.command,
-            args: info.args,
-            cwd: info.cwd,
-            timeoutMs: info.timeoutMs,
-            roaming: participant.roaming,
-            promptLength: prompt.length,
-            promptPreview: prompt.slice(0, 4000),
-          }
-          debugRun = started
-          this.debugLogStore?.upsertRun(chatId, started)
-
-          this.onRunStatus?.({
-            runId,
-            chatId,
-            participantId: participant.id,
-            participantDisplayName: participant.displayName,
-            status: 'running',
-            ts: nowIso(),
-            provider: participant.type,
-          })
-        },
-      })
-      text = detailed.text
-      if (detailed.exec.timedOut) {
-        const timeoutMsg = `${participant.type} timed out after ${Math.round(detailed.exec.timeoutMs / 1000)}s`
-        if (!text) text = timeoutMsg
-        if (debugRun) debugRun.error = timeoutMsg
-      } else if ((detailed.exec.exitCode ?? 0) !== 0 && !text) {
-        const exitMsg = `${participant.type} exited with code ${detailed.exec.exitCode}`
-        text = exitMsg
-        if (debugRun) debugRun.error = exitMsg
+      const resolved = await resolveCommand(cmd.command)
+      if (!resolved) {
+        throw new Error(`Command not found: ${cmd.command}. Is ${PROVIDERS[participant.type].label} installed and on PATH?`)
       }
-      if (debugRun) {
-        const run = debugRun
-        const finished: DebugRunLog = {
-          ...run,
-          status: detailed.exec.timedOut ? 'timeout' : 'finished',
-          tsEnd: nowIso(),
-          stdout: detailed.exec.stdout,
-          stderr: detailed.exec.stderr,
-          exitCode: detailed.exec.exitCode,
-          timedOut: detailed.exec.timedOut,
-          signal: detailed.exec.signal,
-        }
-        this.debugLogStore?.upsertRun(chatId, finished)
-      }
-
-      this.onRunStatus?.({
-        runId,
-        chatId,
-        participantId: participant.id,
-        participantDisplayName: participant.displayName,
-        status: detailed.exec.timedOut ? 'timeout' : 'finished',
-        ts: nowIso(),
-        provider: participant.type,
+      const proc = runProcess({
+        file: resolved.file,
+        args: [...resolved.argsPrefix, ...cmd.args],
+        shell: resolved.shell,
+        cwd,
+        env: cmd.env,
+        timeoutMs,
+        stdin: cmd.stdin,
       })
+      this.running.set(runId, { chatId, proc })
+      const res = await proc.result.finally(() => this.running.delete(runId))
+
+      durationMs = res.durationMs
+      log.stdout = res.stdout
+      log.stderr = res.stderr
+      log.exitCode = res.exitCode
+      log.timedOut = res.timedOut
+
+      const parsed = cmd.parseOutput ? cmd.parseOutput(res.stdout) : res.stdout
+      text = parsed.replace(/\r\n/g, '\n').trim()
+
+      if (res.cancelled) {
+        status = 'cancelled'
+        log.error = 'Cancelled by user'
+        text = text || '(cancelled)'
+      } else if (res.timedOut) {
+        status = 'timeout'
+        log.error = `${PROVIDERS[participant.type].label} timed out after ${Math.round(timeoutMs / 1000)}s`
+        text = text || log.error
+      } else if ((res.exitCode ?? 0) !== 0 && !text) {
+        status = 'error'
+        log.error = `${PROVIDERS[participant.type].label} exited with code ${res.exitCode}`
+        text = `${log.error}\n\n${res.stderr.trim().slice(-2000)}`.trim()
+      } else if (!text) {
+        status = 'error'
+        log.error = 'Empty reply'
+        text = `${PROVIDERS[participant.type].label} returned an empty reply.`
+      }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      text = `Error running ${participant.type}: ${msg}`
-      const errRun: DebugRunLog = debugRun ?? {
-        id: runId,
-        chatId,
-        participantId: participant.id,
-        participantDisplayName: participant.displayName,
-        provider: participant.type,
-        trigger: runOpts.trigger ?? 'manual',
-        triggeredByMessageId: runOpts.triggeredByMessageId,
-        tagSessionIndex: runOpts.tagSessionIndex,
-        status: 'error',
-        tsStart: nowIso(),
-        command: participant.type,
-        args: [],
-        cwd: roamingWorkDir ?? defaultWorkDir,
-        timeoutMs: participant.roaming.enabled ? 240_000 : 90_000,
-        roaming: participant.roaming,
-        promptLength: prompt.length,
-        promptPreview: prompt.slice(0, 4000),
-      }
-      this.debugLogStore?.upsertRun(chatId, { ...errRun, status: 'error', tsEnd: nowIso(), error: msg })
-
-      this.onRunStatus?.({
-        runId,
-        chatId,
-        participantId: participant.id,
-        participantDisplayName: participant.displayName,
-        status: 'error',
-        ts: nowIso(),
-        provider: participant.type,
-      })
+      status = 'error'
+      log.error = e instanceof Error ? e.message : String(e)
+      text = `Error running ${PROVIDERS[participant.type].label}: ${log.error}`
     }
 
-    const msg: Message = {
+    log.tsEnd = nowIso()
+    publish(status)
+
+    return {
       id: newId('m'),
       ts: nowIso(),
       authorKind: 'agent',
@@ -183,8 +162,17 @@ export class AgentService {
         triggeredByMessageId: runOpts.triggeredByMessageId,
         tagSessionIndex: runOpts.tagSessionIndex,
         provider: participant.type,
+        model: participant.model || undefined,
+        durationMs,
+        error: status !== 'finished' || undefined,
       },
     }
-    return msg
+  }
+
+  private async workingDir(chat: Chat, participant: Participant): Promise<string> {
+    const dir = participant.access === 'none' ? undefined : participant.workspaceDir || chat.workspaceDir
+    const cwd = dir || chatWorkspaceDir(this.opts.chatsRoot, chat.id)
+    await ensureDir(cwd)
+    return cwd
   }
 }

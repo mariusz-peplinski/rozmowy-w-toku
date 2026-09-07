@@ -1,94 +1,89 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, session, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import fs from 'node:fs/promises'
 import { ChatStore } from './main/store/chatStore'
 import { registerIpcHandlers } from './main/ipc/registerIpc'
 import { initializeProcessPath } from './main/util/pathEnv'
+import { chatsRootDir } from './main/data/paths'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-
-// The built directory structure
-//
-// ├─┬─┬ dist
-// │ │ └── index.html
-// │ │
-// │ ├─┬ dist-electron
-// │ │ ├── main.js
-// │ │ └── preload.mjs
-// │
-process.env.APP_ROOT = path.join(__dirname, '..')
-
-// 🚧 Use ['ENV_NAME'] avoid vite:define plugin - Vite@2.x
-export const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
-export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
-export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
-
-process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 'public') : RENDERER_DIST
-
-let win: BrowserWindow | null
-let chatStore: ChatStore | null = null
+const APP_ROOT = path.join(__dirname, '..')
+const DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
+const RENDERER_DIST = path.join(APP_ROOT, 'dist')
+const PUBLIC_DIR = DEV_SERVER_URL ? path.join(APP_ROOT, 'public') : RENDERER_DIST
 
 function createWindow() {
-  win = new BrowserWindow({
-    width: 1600,
-    height: 1200,
-    minWidth: 1100,
-    minHeight: 800,
+  const win = new BrowserWindow({
+    width: 1500,
+    height: 1000,
+    minWidth: 960,
+    minHeight: 640,
     backgroundColor: '#0b1220',
     show: false,
-    icon: path.join(process.env.VITE_PUBLIC, 'electron-vite.svg'),
+    icon: path.join(PUBLIC_DIR, 'icon.svg'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   })
-
-  win.once('ready-to-show', () => {
-    win?.show()
+  win.once('ready-to-show', () => win.show())
+  // Links in agent replies open in the system browser, never inside the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url).catch(() => undefined)
+    return { action: 'deny' }
   })
+  if (DEV_SERVER_URL) win.loadURL(DEV_SERVER_URL)
+  else win.loadFile(path.join(RENDERER_DIST, 'index.html'))
 
-  if (VITE_DEV_SERVER_URL) {
-    win.loadURL(VITE_DEV_SERVER_URL)
-  } else {
-    // win.loadFile('dist/index.html')
-    win.loadFile(path.join(RENDERER_DIST, 'index.html'))
+  // Headless check for CI/agents: RWT_SCREENSHOT=<file.png> captures the window and quits;
+  // RWT_SCREENSHOT_JS=<js> runs in the page first (e.g. to open a dialog or switch theme).
+  const shot = process.env['RWT_SCREENSHOT']
+  if (shot) {
+    win.webContents.on('console-message', (e) => console.log(`[renderer:${e.level}] ${e.message}`))
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const js = process.env['RWT_SCREENSHOT_JS']
+        if (js) await win.webContents.executeJavaScript(js)
+        await new Promise((r) => setTimeout(r, 800))
+        await fs.writeFile(shot, (await win.webContents.capturePage()).toPNG())
+        app.quit()
+      }, 2500)
+    })
   }
 }
 
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-    win = null
-  }
+  if (process.platform !== 'darwin') app.quit()
 })
 
 app.on('activate', () => {
-  // On OS X it's common to re-create a window in the app when the
-  // dock icon is clicked and there are no other windows open.
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow()
-  }
+  if (BrowserWindow.getAllWindows().length === 0) createWindow()
 })
 
+// Isolated data dir for tests/agents, e.g. RWT_USER_DATA=C:/tmp/rwt-test.
+if (process.env['RWT_USER_DATA']) app.setPath('userData', process.env['RWT_USER_DATA'])
+
 app.whenReady().then(async () => {
-  // Packaged GUI apps can start with a minimal PATH (especially on macOS).
-  // Normalize it once so provider CLIs resolve consistently.
+  // Packaged GUI apps can start with a minimal PATH (especially on macOS); normalize it before spawning CLIs.
   await initializeProcessPath()
 
-  // Initialize persistence + IPC before the renderer attempts any calls.
-  const userDataPath = app.getPath('userData')
-  chatStore = new ChatStore(userDataPath)
-  await chatStore.init()
+  if (!DEV_SERVER_URL) {
+    session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
+      cb({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': ["default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"],
+        },
+      })
+    })
+  }
 
-  registerIpcHandlers({
-    chatStore,
-    userDataPath,
-    getFocusedWindow: () => BrowserWindow.getFocusedWindow(),
-  })
+  const chatsRoot = chatsRootDir(app.getPath('userData'))
+  const chatStore = new ChatStore(chatsRoot)
+  await chatStore.init()
+  registerIpcHandlers({ chatStore, chatsRoot })
 
   createWindow()
 })

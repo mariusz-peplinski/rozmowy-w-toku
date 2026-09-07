@@ -1,0 +1,73 @@
+# Rozmowy w Toku — notes for Claude Code
+
+Electron app: group chats where each participant is a local AI coding CLI (Claude Code, Codex, Antigravity,
+GitHub Copilot, Kimi Code, OpenCode). The app shells out to the CLI, captures stdout, and shows it
+as a chat message. Main use case: ask one question and have several agents (same or different) answer and
+verify each other; @mentions trigger follow-up rounds.
+
+## Stack
+- Electron 44, Vite 8, React 18, TypeScript (strict), Tailwind 4 + daisyUI 5 (`@tailwindcss/vite`, no
+  tailwind.config / postcss.config), react-markdown, lucide-react. ESLint 8 (`.eslintrc.cjs`).
+- No UI kit: daisyUI classes straight in JSX. No test framework; correctness is checked with
+  `npm run check` + the smoke recipe below.
+
+## Layout
+- `shared/types.ts` — data model (Chat, Participant, Message, events). `shared/ipc.ts` — `window.api`
+  contract + channel names. `shared/providers.ts` — provider registry (label, command, model suggestions,
+  access-level descriptions). Both processes import from `shared/`.
+- `electron/main.ts` — window, CSP (prod only), `RWT_USER_DATA` / `RWT_SCREENSHOT` env hooks.
+- `electron/main/providers/providers.ts` — **the per-CLI flag matrix** (`buildProviderCommand`), transcript
+  budgets and timeouts per access level. Change CLI flags here only.
+- `electron/main/providers/runProcess.ts` — spawn + stdin + timeout + cancel (process-tree kill on Windows).
+- `electron/main/util/resolveCommand.ts` — PATH lookup; unwraps npm `.cmd` shims on Windows so we spawn
+  `node script.js` / the real `.exe` directly (Node refuses to spawn `.cmd` without a shell).
+- `electron/main/agents/prompt.ts` — builds `{system, user}`; transcript is trimmed at message boundaries.
+- `electron/main/agents/agentService.ts` — runs one agent, records a `DebugRunLog`, tracks running processes.
+- `electron/main/mentions/` — mention parsing (+ rename rewriting) and the fan-out engine (max 3 rounds,
+  parallel per round, per-chat queue).
+- `electron/main/store/chatStore.ts` — JSON/JSONL persistence under `<userData>/data/v1/chats`, atomic
+  writes, legacy `roaming` → `access` migration on read.
+- `src/` — renderer. `features/chats/ChatDialog.tsx` (create/edit), `ParticipantEditor.tsx`, `ChatView.tsx`,
+  `MessageBubble.tsx` (memoized), `features/debug/DebugPanel.tsx`, `lib/mentions.ts`, `lib/time.ts`.
+
+## Commands
+```
+npm run dev        # Vite + Electron with HMR
+npm run check      # tsc --noEmit && eslint (run before finishing any change)
+npm run build      # renderer + main + preload into dist/ and dist-electron/
+npm run package    # electron-builder installers into release/
+RWT_SCREENSHOT=out.png npx electron .            # boot the built app, capture the window, quit
+RWT_SCREENSHOT_JS="document.querySelector('[title^=Edit]').click()" ...   # run JS in the page before capturing
+RWT_USER_DATA=C:/tmp/rwt npx electron .          # isolated data dir (fresh chats)
+```
+
+## Access levels (per participant)
+`none` = no tools, cheapest; `read` = read files in the working dir + web search; `write` = edits + commands.
+Working dir = participant override → chat `workspaceDir` → `<userData>/.../<chat>/workspace`.
+Timeouts: none 3 min, read 7 min, write 15 min. Stop button kills the process tree.
+
+## CLI gotchas (verified 2026-09 on Windows; re-check with `<cli> --help` when a run fails)
+- **claude**: prompt on stdin; `--setting-sources ""` keeps the user's hooks/plugins/MCP out of one-shot runs
+  (the user has TTS + notification hooks in `~/.claude/settings.json`); `none` uses `--system-prompt` +
+  `--tools ""` (skips the big coding system prompt); `read` uses `--permission-mode plan` + read-only tools.
+- **codex**: `exec` reads the prompt from stdin with `-`; `--search` is NOT an `exec` flag — use
+  `-c web_search="live"`; `--full-auto` was removed; `-s read-only|workspace-write`; `--ephemeral`.
+- **agy** (Antigravity, replaces Gemini CLI — personal Google accounts get `IneligibleTierError` there;
+  legacy `gemini` participants are migrated to `agy` in `chatStore.migrateChat`): argv prompt; `--mode plan` produces "implementation plans" instead of answers and
+  `--sandbox` replaces cwd with a scratch dir, so neither is used; `--add-dir <cwd>` for read/write.
+- **copilot**: argv prompt, `-s` silent; on this machine every model returned "not supported" (CLI/auth
+  issue, not ours). Read = `--deny-tool shell --deny-tool write --allow-all-urls`.
+- **kimi**: ignores stdin → argv prompt (20k transcript budget); `--plan` cannot be combined with `-p`;
+  output starts with `• ` which we strip.
+- **opencode**: `run` reads stdin; `--agent plan` is the read-only agent; stderr carries a banner.
+- Windows argv limit is ~32k chars: argv-bound providers get a 20k-char transcript budget.
+
+## Smoke recipe
+Create a chat with one participant per CLI at access `none`, send "Reply with exactly: PONG", open the
+Debug panel: every run should be `finished` with the exact command line shown. Then repeat at `read` with a
+working directory and ask "list the files in your working directory" to confirm tools work.
+
+## Conventions
+- English UI strings; Polish is fine in commit messages/docs if the user writes Polish.
+- Keep `shared/` as the single source of truth; never duplicate types in `src/` or `electron/`.
+- Prefer small, plain functions over classes except the three stateful services (store, agents, mentions).

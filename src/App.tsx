@@ -1,17 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Menu, MessageSquarePlus, Moon, Sun } from 'lucide-react'
 import type { Chat, ChatId, ChatIndexEntry, Message } from '../shared/types'
 import { ChatList } from './features/chats/ChatList'
 import { ChatView } from './features/chats/ChatView'
-import { NewChatDialog } from './features/chats/NewChatDialog'
-import { EditChatDialog } from './features/chats/EditChatDialog'
-import { Button } from '@/components/ui/button'
-import { Menu, Moon, Sun } from 'lucide-react'
+import { ChatDialog } from './features/chats/ChatDialog'
 
 type Theme = 'dark' | 'light'
+type DialogMode = 'create' | 'edit' | null
+
+const DRAWER_ID = 'app-drawer'
 
 function getInitialTheme(): Theme {
-  const saved = localStorage.getItem('theme')
-  return saved === 'light' ? 'light' : 'dark'
+  return localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
 }
 
 function App() {
@@ -19,24 +19,22 @@ function App() {
   const [selectedChatId, setSelectedChatId] = useState<ChatId | null>(null)
   const [chat, setChat] = useState<Chat | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
-  const [newChatOpen, setNewChatOpen] = useState(false)
-  const [editChatOpen, setEditChatOpen] = useState(false)
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [dialog, setDialog] = useState<DialogMode>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [loadingChat, setLoadingChat] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [theme, setTheme] = useState<Theme>(() => getInitialTheme())
+  const [theme, setTheme] = useState<Theme>(getInitialTheme)
 
   const selectedIndexEntry = useMemo(
     () => chats.find((c) => c.id === selectedChatId) ?? null,
     [chats, selectedChatId],
   )
 
-  async function refreshChats() {
-    const list = await window.api.chats.list()
-    setChats(list)
-  }
+  const refreshChats = useCallback(async () => {
+    setChats(await window.api.chats.list())
+  }, [])
 
-  async function loadChat(chatId: ChatId) {
+  const loadChat = useCallback(async (chatId: ChatId) => {
     setLoadingChat(true)
     setError(null)
     try {
@@ -47,19 +45,13 @@ function App() {
       setChat(loadedChat)
       setMessages(loadedMessages)
       setSelectedChatId(chatId)
-      setMobileSidebarOpen(false)
+      setSidebarOpen(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setLoadingChat(false)
     }
-  }
-
-  async function onCreatedChat(created: Chat) {
-    setNewChatOpen(false)
-    await refreshChats()
-    await loadChat(created.id)
-  }
+  }, [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -67,63 +59,87 @@ function App() {
   }, [theme])
 
   useEffect(() => {
-    refreshChats().catch((e) => setError(e instanceof Error ? e.message : String(e)))
-  }, [])
+    // Reopen the chat from last time (or the most recent one) so the app starts where you left off.
+    window.api.chats
+      .list()
+      .then((list) => {
+        setChats(list)
+        const last = localStorage.getItem('lastChatId')
+        const initial = list.find((c) => c.id === last) ?? list[0]
+        if (initial) return loadChat(initial.id)
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+  }, [loadChat])
+
+  useEffect(() => {
+    if (selectedChatId) localStorage.setItem('lastChatId', selectedChatId)
+  }, [selectedChatId])
+
+  async function onSavedChat(saved: Chat) {
+    setDialog(null)
+    setChat(saved)
+    await refreshChats()
+    if (saved.id !== selectedChatId) await loadChat(saved.id)
+  }
+
+  function onDeletedChat() {
+    setSelectedChatId(null)
+    setChat(null)
+    setMessages([])
+    refreshChats().catch(() => undefined)
+  }
 
   const ThemeIcon = theme === 'dark' ? Sun : Moon
-  const drawerId = 'app-drawer'
+  const themeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
 
   return (
     <div className="drawer lg:drawer-open">
       <input
-        id={drawerId}
+        id={DRAWER_ID}
         type="checkbox"
         className="drawer-toggle"
-        checked={mobileSidebarOpen}
-        onChange={(e) => setMobileSidebarOpen(e.target.checked)}
+        checked={sidebarOpen}
+        onChange={(e) => setSidebarOpen(e.target.checked)}
       />
 
       <div className="drawer-content flex h-screen min-h-0 flex-col overflow-hidden">
         <div className="navbar sticky top-0 z-10 border-b border-base-300 bg-base-100">
           <div className="flex-none lg:hidden">
-            <label htmlFor={drawerId} className="btn btn-ghost btn-square" aria-label="Open chats">
+            <label htmlFor={DRAWER_ID} className="btn btn-ghost btn-square" aria-label="Open chats">
               <Menu className="h-5 w-5" />
             </label>
           </div>
-          <div className="flex-1 min-w-0">
-            <div className="min-w-0">
-              <div className="font-bold truncate">
-                {selectedIndexEntry?.title ? selectedIndexEntry.title : 'Rozmowy w Toku'}
-              </div>
-              <div className="text-xs opacity-70 truncate">
-                Local, multi-agent group chats
-              </div>
-            </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-bold">{selectedIndexEntry?.title || 'Rozmowy w Toku'}</div>
+            <div className="truncate text-xs opacity-70">Local, multi-agent group chats</div>
           </div>
-          <div className="flex-none gap-3">
-            <Button variant="primary" size="sm" onClick={() => setNewChatOpen(true)}>
+          <div className="flex-none gap-2">
+            <button className="btn btn-primary btn-sm" onClick={() => setDialog('create')}>
+              <MessageSquarePlus className="h-4 w-4" />
               New chat
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            </button>
+            <button
+              className="btn btn-ghost btn-square btn-sm"
+              title={themeLabel}
+              aria-label={themeLabel}
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             >
               <ThemeIcon className="h-5 w-5" />
-            </Button>
+            </button>
           </div>
         </div>
 
-        <main className="flex-1 min-h-0 overflow-hidden">
+        <main className="min-h-0 flex-1 overflow-hidden">
           {error ? (
             <div className="p-4">
               <div className="alert alert-error">
-                <div>
+                <div className="min-w-0">
                   <div className="font-semibold">Something went wrong</div>
-                  <div className="font-mono text-xs whitespace-pre-wrap">{error}</div>
+                  <div className="whitespace-pre-wrap font-mono text-xs">{error}</div>
                 </div>
+                <button className="btn btn-ghost btn-sm" onClick={() => setError(null)}>
+                  Dismiss
+                </button>
               </div>
             </div>
           ) : (
@@ -132,56 +148,43 @@ function App() {
               chat={chat}
               messages={messages}
               loading={loadingChat}
-              onRefresh={() => refreshChats()}
-              onMessagesChanged={(next) => setMessages(next)}
-              onOpenNewChat={() => setNewChatOpen(true)}
-              onEditChat={() => setEditChatOpen(true)}
+              onRefresh={() => refreshChats().catch(() => undefined)}
+              onMessagesChanged={setMessages}
+              onOpenNewChat={() => setDialog('create')}
+              onEditChat={() => setDialog('edit')}
+              onDeleted={onDeletedChat}
             />
           )}
         </main>
       </div>
 
       <div className="drawer-side z-20">
-        <label htmlFor={drawerId} aria-label="Close chats" className="drawer-overlay" />
-        <aside className="min-h-full w-80 border-r border-base-300 bg-base-100 flex flex-col">
-          <div className="p-4 border-b border-base-300">
+        <label htmlFor={DRAWER_ID} aria-label="Close chats" className="drawer-overlay" />
+        <aside className="flex min-h-full w-80 flex-col border-r border-base-300 bg-base-100">
+          <div className="border-b border-base-300 p-4">
             <div className="font-bold">Chats</div>
             <div className="text-xs opacity-70">Pick one to continue</div>
-            <div className="mt-3 flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => refreshChats()}>
-                Refresh
-              </Button>
-              <Button variant="primary" size="sm" onClick={() => setNewChatOpen(true)}>
-                New
-              </Button>
-            </div>
           </div>
-          <div className="p-2 flex-1 min-h-0 overflow-y-auto">
-            <ChatList chats={chats} selectedChatId={selectedChatId} onSelect={(id) => loadChat(id)} />
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            <ChatList
+              chats={chats}
+              selectedChatId={selectedChatId}
+              onSelect={(id) => loadChat(id).catch(() => undefined)}
+            />
           </div>
         </aside>
       </div>
 
-      {newChatOpen ? (
-        <NewChatDialog
-          onClose={() => setNewChatOpen(false)}
-          onCreated={onCreatedChat}
-        />
+      {dialog === 'create' ? (
+        <ChatDialog mode="create" onClose={() => setDialog(null)} onSaved={(saved) => void onSavedChat(saved)} />
       ) : null}
 
-      {editChatOpen && chat ? (
-        <EditChatDialog
+      {dialog === 'edit' && chat ? (
+        <ChatDialog
+          mode="edit"
           chat={chat}
-          onClose={() => setEditChatOpen(false)}
-          onUpdated={(updated) => {
-            setEditChatOpen(false)
-            setChat(updated)
-            window.api.messages
-              .list({ chatId: updated.id, limit: 200 })
-              .then((next) => setMessages(next))
-              .catch(() => undefined)
-            refreshChats().catch(() => undefined)
-          }}
+          onClose={() => setDialog(null)}
+          onSaved={(saved) => void onSavedChat(saved)}
         />
       ) : null}
     </div>

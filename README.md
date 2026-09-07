@@ -1,50 +1,59 @@
 # Rozmowy w Toku
 
-Group chats for your local agent CLIs.
+Group chats for your local AI coding CLIs.
 
-Rozmowy w Toku is a small Electron app. When you send a message, it runs one or more CLI agents (`codex`, `claude`, `gemini`) and shows their replies in a single thread. Agents are aware of each other, see each others messages, and can @mention other agents to incite a response.
+Rozmowy w Toku is a small Electron app. You write a message, pick who should answer, and the app runs the
+CLIs you already have installed — `claude`, `codex`, `agy` (Antigravity), `copilot`, `kimi`, `opencode` — and shows their replies in one thread. Agents see each other's messages and can `@mention` one
+another to trigger follow-up rounds.
 
-Each agent is defined by specifying a base model (codex/claude/gemini), a persona prompt, and optionally granting it access to read files and run commands in specified directory.
+Each participant is a CLI type + an optional model + a persona + an **access level**:
+
+| Access | What the CLI may do | Good for |
+| --- | --- | --- |
+| Chat only | nothing but text (fastest, cheapest) | opinions, brainstorming |
+| Read + web | read files in the working directory, search the web | verifying answers, code review |
+| Full access | edit files and run commands in the working directory | actually doing the task |
 
 Works well for:
-- code reviews (even without personas assigned, just different base models),
-- consensus-based answers (with one agent as designated moderator/decision maker),
-- brainstorming ideas (using personas of e.g. customer focused vs income focused vs crazy creative),
-- architectural discussions (assigning agents to different directories e.g. frontend and backend, legacy version vs new version).
+- **cross-checking an answer**: ask once, hit *Ask everyone*, let three different models (or the same model
+  three times) verify each other with web search and the real files at hand,
+- code reviews with a working directory pointed at your repo,
+- consensus-style discussions with one agent as the designated decision maker,
+- brainstorming with contrasting personas.
 
 ## Screenshots
-Light mode: mentioning agents (by name or `@everyone`), with distinct personalities in the replies.
+![Dark mode: three agents verifying an answer](ss1.png)
 
-![Light mode: mentioning agents and their responses](ss1.png)
-
-Dark mode: agents mentioning each other, with the live typing indicator.
-
-![Dark mode: agents mentioning each other with typing indicator](ss2.png)
+![Light mode: editing participants](ss2.png)
 
 ## Prereqs
-- Node.js (LTS recommended) and npm
-- At least one supported CLI installed, available on your `PATH`, and authenticated (logged in):
-  - `codex`
-  - `claude`
-  - `gemini`
-
-Quick sanity check: the CLI you plan to use should run in your terminal (for example `codex --version`).
+- Node.js 22+ and npm.
+- At least one supported CLI installed, on your `PATH`, and logged in. Quick check: `claude --version`,
+  `codex --version`, `agy --version`, … should all work in a plain terminal.
+- Gemini models come through **Antigravity** (`agy`), which is where Google moved personal accounts;
+  the old Gemini CLI type is gone and existing chats using it are migrated to Antigravity automatically.
 
 ## Quick start
 ```bash
 npm install
 npm run dev
 ```
-Then open the app, create a chat, add participants, and send a message. Use `@everyone` or agent mentions to steer who should answer next.
+Create a chat, optionally pick a working directory, add participants, send a message. Click an agent's
+button to have it answer, or use `@name` / `@everyone` in your message. The *Debug* panel shows the exact
+command line, prompt and output of every run, which is the first place to look when a CLI misbehaves.
 
-## Useful scripts
-- `npm run lint`
-- `npm run typecheck`
-- `npm run build` (renderer + Electron entrypoints)
-- `npm run package` (Electron build via electron-builder)
+## Scripts
+- `npm run check` — typecheck + lint
+- `npm run build` — renderer + Electron entrypoints
+- `npm run package` — installers via electron-builder (`release/`)
 
-## Data storage
-All chats live in Electron's per-app `userData` directory under `data/v1/`.
+## Data
+Chats live in Electron's per-app `userData` directory under `data/v1/chats/<chatId>/` as `chat.json` +
+`messages.jsonl`. Nothing leaves your machine except what the CLIs themselves send to their providers.
 
----
-If you see `Command not found`, that CLI isn't installed or isn't on your `PATH`. If you see auth errors, run that CLI in your terminal and log in there first.
+## Troubleshooting
+- *Command not found* — the CLI is not on `PATH` for GUI apps. On macOS start the app from a terminal once,
+  or install the CLI into `/usr/local/bin`.
+- Auth errors — run the CLI in a terminal and log in there first.
+- A run hangs — press *Stop*; the whole process tree is killed. Timeouts are 3/7/15 minutes for
+  chat only / read / full access.

@@ -1,29 +1,31 @@
-export type AgentType = 'codex' | 'claude' | 'gemini'
+export type AgentType = 'claude' | 'codex' | 'agy' | 'copilot' | 'kimi' | 'opencode'
+
+/**
+ * What an agent CLI is allowed to do while answering.
+ * - none:  pure chat, no tools (cheapest, fastest).
+ * - read:  read files in the workspace dir + web search; no writes, no arbitrary commands.
+ * - write: full autonomy in the workspace dir (edits + commands). Dangerous by design.
+ */
+export type AccessLevel = 'none' | 'read' | 'write'
 
 export type ChatId = string
 export type ParticipantId = string
 export type MessageId = string
-
 export type IsoDateTime = string
-
-export interface RoamingConfig {
-  enabled: boolean
-  workspaceDir?: string
-  mode: 'safe' | 'yolo'
-}
 
 export interface Participant {
   id: ParticipantId
   type: AgentType
   displayName: string
-  /**
-   * Unique, mention-friendly identifier.
-   * Prefer agents using @handle (but @DisplayName is also supported).
-   */
+  /** Unique, mention-friendly identifier (derived from displayName). */
   handle: string
   colorHex: string
   persona: string
-  roaming: RoamingConfig
+  /** CLI model override. Empty/undefined = the CLI's own default. */
+  model?: string
+  access: AccessLevel
+  /** Overrides Chat.workspaceDir for this participant. */
+  workspaceDir?: string
 }
 
 export interface Chat {
@@ -32,6 +34,8 @@ export interface Chat {
   createdAt: IsoDateTime
   updatedAt: IsoDateTime
   context: string
+  /** Default working directory for every participant with access !== 'none'. */
+  workspaceDir?: string
   participants: Participant[]
 }
 
@@ -50,6 +54,11 @@ export interface MessageMeta {
   triggeredByMessageId?: MessageId
   tagSessionIndex?: number
   provider?: AgentType
+  model?: string
+  /** Wall-clock duration of the CLI run, when known. */
+  durationMs?: number
+  /** Set when the run failed/timed out and `text` is an error message rather than a reply. */
+  error?: boolean
 }
 
 export interface Message {
@@ -62,25 +71,21 @@ export interface Message {
   meta: MessageMeta
 }
 
-export interface CreateChatParticipantInput {
-  type: AgentType
-  displayName: string
-  colorHex: string
-  persona: string
-  roaming: RoamingConfig
-}
+export type ParticipantInput = Omit<Participant, 'id' | 'handle'> & { id?: ParticipantId }
 
 export interface CreateChatInput {
   title?: string
   context: string
-  participants: CreateChatParticipantInput[]
+  workspaceDir?: string
+  participants: ParticipantInput[]
 }
 
 export interface UpdateChatInput {
   chatId: ChatId
   title: string
   context: string
-  participants: Participant[]
+  workspaceDir?: string
+  participants: ParticipantInput[]
 }
 
 export interface ListMessagesInput {
@@ -94,7 +99,7 @@ export interface AgentRunOptions {
   tagSessionIndex?: number
 }
 
-export type DebugRunStatus = 'running' | 'finished' | 'error' | 'timeout'
+export type AgentRunStatus = 'running' | 'finished' | 'error' | 'timeout' | 'cancelled'
 
 export interface DebugRunLog {
   id: string
@@ -103,10 +108,9 @@ export interface DebugRunLog {
   participantDisplayName: string
   provider: AgentType
   trigger: MessageTrigger
-  triggeredByMessageId?: MessageId
   tagSessionIndex?: number
 
-  status: DebugRunStatus
+  status: AgentRunStatus
   tsStart: IsoDateTime
   tsEnd?: IsoDateTime
 
@@ -114,7 +118,7 @@ export interface DebugRunLog {
   args: string[]
   cwd: string
   timeoutMs: number
-  roaming: RoamingConfig
+  access: AccessLevel
 
   promptLength: number
   promptPreview: string
@@ -123,23 +127,7 @@ export interface DebugRunLog {
   stderr?: string
   exitCode?: number | null
   timedOut?: boolean
-  signal?: string | null
   error?: string
-}
-
-export interface RunBatchResult {
-  /**
-   * Messages appended as a result of this action:
-   * - 1 user/agent message
-   * - plus 0+ auto mention-triggered replies
-   */
-  messages: Message[]
-  /**
-   * True when there were still pending @mentions after hitting the session cap.
-   * The UI should offer "Resume auto replies".
-   */
-  mentionPaused: boolean
-  pendingMentionParticipantIds?: ParticipantId[]
 }
 
 export interface MessageAppendedEvent {
@@ -150,17 +138,16 @@ export interface MessageAppendedEvent {
 export interface MentionStateEvent {
   chatId: ChatId
   mentionPaused: boolean
-  pendingMentionParticipantIds?: ParticipantId[]
+  pendingMentionParticipantIds: ParticipantId[]
 }
-
-export type AgentRunStatus = 'running' | 'finished' | 'error' | 'timeout'
 
 export interface AgentRunStatusEvent {
   runId: string
   chatId: ChatId
   participantId: ParticipantId
-  participantDisplayName: string
   status: AgentRunStatus
   ts: IsoDateTime
-  provider: AgentType
 }
+
+/** Result of `providers:check`: which CLIs are actually on PATH. */
+export type ProviderAvailability = Record<AgentType, { available: boolean; version?: string }>

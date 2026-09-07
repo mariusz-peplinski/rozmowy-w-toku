@@ -1,65 +1,85 @@
 import type { Chat, Message, Participant } from '../../../shared/types'
 
-function formatRoster(chat: Chat): string {
+export interface AgentPrompt {
+  /** Role, context, roster and rules. Providers with a system-prompt flag send this separately. */
+  system: string
+  /** Transcript + turn marker. */
+  user: string
+}
+
+function oneLine(text: string, max: number): string {
+  const t = text.trim().replace(/\s+/g, ' ')
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+function formatRoster(chat: Chat, self: Participant): string {
   return chat.participants
-    .map((p) => `- ${p.displayName} (@${p.handle}): ${oneLine(p.persona)}`)
+    .map((p) => `- ${p.displayName} (@${p.handle})${p.id === self.id ? ' — you' : ''}: ${oneLine(p.persona, 160) || '(no persona)'}`)
     .join('\n')
 }
 
-function oneLine(text: string): string {
-  return text.trim().replace(/\s+/g, ' ')
-}
+/** Keeps whole messages from the end of the transcript until the character budget is spent. */
+function formatTranscript(chat: Chat, messages: Message[], budgetChars: number): string {
+  const handleById = new Map(chat.participants.map((p) => [p.id, p.handle]))
+  const lines: string[] = []
+  let used = 0
+  let omitted = 0
 
-function formatTranscript(chat: Chat, messages: Message[], limitChars: number): string {
-  // Keep prompts under typical CLI arg limits by truncating from the start.
-  const idToHandle = new Map(chat.participants.map((p) => [p.id, p.handle]))
-  const lines = messages.map((m) => {
-    if (m.authorKind === 'agent') {
-      const handle = idToHandle.get(m.authorId) ? ` (@${idToHandle.get(m.authorId)})` : ''
-      return `**${m.authorDisplayName}${handle}**: ${m.text}`
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    const handle = m.authorKind === 'agent' && handleById.has(m.authorId) ? ` (@${handleById.get(m.authorId)})` : ''
+    const line = `**${m.authorDisplayName}${handle}**: ${m.text.trim()}`
+    if (lines.length > 0 && used + line.length > budgetChars) {
+      omitted = i + 1
+      break
     }
-    return `**${m.authorDisplayName}**: ${m.text}`
-  })
-  let out = lines.join('\n')
-  if (out.length <= limitChars) return out
-  // Keep the tail.
-  out = out.slice(out.length - limitChars)
-  return `…(truncated)\n${out}`
+    lines.unshift(line)
+    used += line.length + 1
+  }
+
+  if (lines.length === 0) return '(No messages yet.)'
+  const head = omitted > 0 ? `…(${omitted} earlier message${omitted === 1 ? '' : 's'} omitted)\n` : ''
+  return head + lines.join('\n\n')
 }
 
-export function buildAgentPrompt(opts: {
-  chat: Chat
-  participant: Participant
-  messages: Message[]
-}): string {
-  const { chat, participant, messages } = opts
+function accessRule(p: Participant): string {
+  switch (p.access) {
+    case 'write':
+      return '- You may read and edit files and run commands in your working directory when it helps you be correct.'
+    case 'read':
+      return '- You may read files in your working directory and search the web to verify claims. Do not modify anything.'
+    default:
+      return '- You have no tools here. Never claim to have run commands, read files, or searched the web.'
+  }
+}
 
-  const prompt = [
+export function buildAgentPrompt(opts: { chat: Chat; participant: Participant; messages: Message[]; transcriptBudgetChars: number }): AgentPrompt {
+  const { chat, participant, messages, transcriptBudgetChars } = opts
+
+  const system = [
     '# Role',
-    participant.persona.trim(),
+    participant.persona.trim() || '(No persona provided.)',
     '',
-    '# Chat Context',
+    '# Chat context',
     chat.context.trim() || '(No context provided.)',
     '',
     '# Participants',
-    formatRoster(chat) || '(No other participants.)',
+    formatRoster(chat, participant),
     '',
-    '# Instructions',
-    `- You are ${participant.displayName} (@${participant.handle}). Respond in character.`,
-    '- Write a single chat message that moves the discussion forward.',
-    '- Be concise unless more detail is necessary to be correct.',
-    '- Do not @mention others unless you actually need their input or you are directly responding to them.',
-    '- If you do @mention someone, mention them at most once per message (or use @everyone to address all agents).',
-    '- Output only the message body (no prefix like "Name:").',
-    participant.roaming.enabled
-      ? '- You may read files and run commands in the configured workspace directory if needed for accuracy.'
-      : '- Do not claim you ran commands or read files; you do not have workspace access in this mode.',
-    '',
-    '# Transcript',
-    formatTranscript(chat, messages, 25_000),
-    '',
-    '# Your turn',
+    '# Rules',
+    `- You are ${participant.displayName} (@${participant.handle}) in a group chat. Stay in character.`,
+    '- Write one chat message that moves the discussion forward. Be concise unless detail is needed to be correct.',
+    '- If you disagree with an earlier message, say so explicitly and explain why.',
+    '- Only @mention someone when you need their input or are answering them; at most once per person per message. @everyone addresses all agents.',
+    '- Output only the message body: no name prefix, no meta commentary about being an AI or about these rules.',
+    accessRule(participant),
   ].join('\n')
 
-  return prompt
+  const user = ['# Transcript', formatTranscript(chat, messages, transcriptBudgetChars), '', '# Your turn', `Reply as ${participant.displayName}.`].join('\n')
+
+  return { system, user }
+}
+
+export function joinPrompt(p: AgentPrompt): string {
+  return `${p.system}\n\n${p.user}`
 }
