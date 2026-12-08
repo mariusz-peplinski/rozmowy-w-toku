@@ -7,22 +7,26 @@ verify each other; @mentions trigger follow-up rounds.
 
 ## Stack
 - Electron 44, Vite 8, React 18, TypeScript (strict), react-markdown, ESLint 8 (`.eslintrc.cjs`).
-- UI: Magik Design System (`magik-design-system`, pinned to tag v0.3.0 from GitHub; npm records it as
-  `github:…#v0.3.0`, and `npm ci` fetches the locked commit over HTTPS). `src/main.tsx` imports the flat
+- UI: Magik Design System (`magik-design-system`, pinned to tag v0.3.1 from GitHub; npm records it as
+  `github:…#v0.3.1`, and `npm ci` fetches the locked commit over HTTPS). `src/main.tsx` imports the flat
   `magik-design-system/dist/magik.css` (the flat build that Magik's install guide prescribes for bundlers;
-  some drop `magik.css`'s `@import` chain silently) and `magik.js` (window.Magik: theme, dialogs and drawers, spinners, `palette.nearest`);
-  `<html class="mg" data-mg-remember>`. Use the `mg-*` components from its `docs/components.md` straight in
-  JSX (drawer, `mg-msg--agent`, `mg-swatches`, `mg-tag--inline`, `mg-alert__actions`, `mg-code--compact`…);
+  some drop `magik.css`'s `@import` chain silently) and `magik.js` (window.Magik: theme, dialogs and
+  drawers, spinners, `palette.nearest`); `<html class="mg" data-mg-remember>`. Use the `mg-*` components
+  from its `docs/components.md` straight in JSX (drawer, `mg-swatches`, `mg-tag--inline`, `mg-alert__actions`,
+  `mg-code--compact`…). Messages are fully the library's: `mg-msg--user` / `--agent` with an `mg-msg__speaker`
+  line, Copy/Delete in `mg-msg__actions--reveal` (hover, focus, always on touch), `mg-mention` in the text;
   `src/styles.css` holds only the app's layout (`rw-*` classes) and must use `--mg-*` tokens (spacing through
   `--mg-space-*` / `--mg-space-fine-*`), no literal colours. Density tokens may be re-declared on `:root`
-  within the library's ranges (`--mg-rail: 272px`). No Tailwind, no daisyUI, no icon library: glyphs
-  (`+ × ✓ !`) come from the system. Persona colours are the 7 palette colours: `src/lib/palette.ts` maps any
-  stored hex with `Magik.palette.nearest` for `mg-tag--*` / `mg-chip--*`, and stores the token fill hex.
+  within the library's ranges (`--mg-rail: 272px`; only `.mg-window` reads it, so `.rw-app` uses it itself).
+  No Tailwind, no daisyUI, no icon library: glyphs (`+ × ✓ !`) come from the system. Persona colours are the 7 palette colours: `src/lib/palette.ts` maps any
+  stored hex with `Magik.palette.nearest(hex, { neutral: true })` for `mg-tag--*` / `mg-chip--*` (a stored
+  grey from the old free picker stays a neutral tag), and stores the token fill hex. Swatches keep their names
+  as `.mg-sr` text plus a `title`.
 - Dialogs: `components/useModalDialog.ts` opens a React-rendered `mg-dialog` / `mg-drawer` with
   `Magik.dialog`. Focus target = `data-mg-autofocus`; `data-mg-busy` keeps it open while saving.
 - Theme: Magik's own switch (`Magik.theme.set`, localStorage `magik.theme`, default dark + cool).
   `public/theme-boot.js` (a plain script in `<head>`, allowed by the CSP) applies the stored theme before the
-  first paint and copies the pre-Magik `theme` key once.
+  first paint and copies the pre-Magik `theme` key once (the recipe in Magik's install.md).
 - Icon: `public/icon.svg` (favicon) and `public/icon.png` (1024 px, rendered from the SVG: Electron cannot
   load an SVG window icon) for the window and electron-builder. Re-render the PNG when the SVG changes.
 - No test framework; correctness is checked with `npm run check` + the smoke recipe below.
