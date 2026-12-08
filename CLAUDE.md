@@ -9,8 +9,8 @@ verify each other; @mentions trigger follow-up rounds.
 - Electron 44, Vite 8, React 18, TypeScript (strict), react-markdown, ESLint 8 (`.eslintrc.cjs`).
 - UI: Magik Design System (`magik-design-system`, pinned to tag v0.3.0 from GitHub; npm records it as
   `github:…#v0.3.0`, and `npm ci` fetches the locked commit over HTTPS). `src/main.tsx` imports the flat
-  `magik-design-system/dist/magik.css` (the bundler build: Vite does not follow `magik.css`'s `@import` chain
-  reliably) and `magik.js` (window.Magik: theme, dialogs and drawers, spinners, `palette.nearest`);
+  `magik-design-system/dist/magik.css` (the flat build that Magik's install guide prescribes for bundlers;
+  some drop `magik.css`'s `@import` chain silently) and `magik.js` (window.Magik: theme, dialogs and drawers, spinners, `palette.nearest`);
   `<html class="mg" data-mg-remember>`. Use the `mg-*` components from its `docs/components.md` straight in
   JSX (drawer, `mg-msg--agent`, `mg-swatches`, `mg-tag--inline`, `mg-alert__actions`, `mg-code--compact`…);
   `src/styles.css` holds only the app's layout (`rw-*` classes) and must use `--mg-*` tokens (spacing through
