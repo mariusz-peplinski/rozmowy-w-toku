@@ -44,6 +44,7 @@ command line, prompt and output of every run, which is the first place to look w
 
 ## Scripts
 - `npm run check` — typecheck + lint
+- `npm run dev:browser` — the UI alone in a browser, with sample chats and a fake backend (no CLIs run)
 - `npm run build` — renderer + Electron entrypoints
 - `npm run package` — installers via electron-builder (`release/`)
 

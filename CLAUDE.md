@@ -6,10 +6,16 @@ as a chat message. Main use case: ask one question and have several agents (same
 verify each other; @mentions trigger follow-up rounds.
 
 ## Stack
-- Electron 44, Vite 8, React 18, TypeScript (strict), Tailwind 4 + daisyUI 5 (`@tailwindcss/vite`, no
-  tailwind.config / postcss.config), react-markdown, lucide-react. ESLint 8 (`.eslintrc.cjs`).
-- No UI kit: daisyUI classes straight in JSX. No test framework; correctness is checked with
-  `npm run check` + the smoke recipe below.
+- Electron 44, Vite 8, React 18, TypeScript (strict), react-markdown, ESLint 8 (`.eslintrc.cjs`).
+- UI: Magik Design System (`magik-design-system`, pinned to tag v0.2.0 from GitHub). `src/main.tsx` imports
+  `magik.css` and `magik.js` (window.Magik: theme, dialogs, spinners); `<html class="mg" data-mg-remember>`.
+  Use the `mg-*` components from its `docs/components.md` straight in JSX; `src/styles.css` holds only the
+  app's layout (`rw-*` classes) and must use `--mg-*` tokens, no literal colours. No Tailwind, no daisyUI,
+  no icon library: glyphs (`+ × ✓ !`) come from the system. Persona colours are the 7 palette colours
+  (`src/lib/palette.ts` maps any stored hex to the nearest one for `mg-tag--*` / `mg-chip--*`).
+- Theme: Magik's own switch (`Magik.theme.set`, localStorage `magik.theme`, default dark + cool);
+  `src/lib/legacyTheme.ts` copies the pre-Magik `theme` key once.
+- No test framework; correctness is checked with `npm run check` + the smoke recipe below.
 
 ## Layout
 - `shared/types.ts` — data model (Chat, Participant, Message, events). `shared/ipc.ts` — `window.api`
@@ -28,17 +34,24 @@ verify each other; @mentions trigger follow-up rounds.
 - `electron/main/store/chatStore.ts` — JSON/JSONL persistence under `<userData>/data/v1/chats`, atomic
   writes, legacy `roaming` → `access` migration on read.
 - `src/` — renderer. `features/chats/ChatDialog.tsx` (create/edit), `ParticipantEditor.tsx`, `ChatView.tsx`,
-  `MessageBubble.tsx` (memoized), `features/debug/DebugPanel.tsx`, `lib/mentions.ts`, `lib/time.ts`.
+  `MessageBubble.tsx` (memoized), `features/debug/DebugPanel.tsx`, `lib/mentions.ts`, `lib/time.ts`,
+  `lib/palette.ts`, `components/useModalDialog.ts` (React-owned `mg-dialog`; focus target = `data-autofocus`),
+  `components/Spinner.tsx`, `styles.css` (layout only).
+- `dev/` — DEV ONLY, never part of a build: `mock-api.ts` (fake `window.api` for `npm run dev:browser`, URL
+  parameters documented at the top), `sample-data.ts`, `seed-user-data.ts` (sample chats into a scratch
+  `RWT_USER_DATA` dir for screenshots). `vite.browser.config.ts` injects the mock in `serve` only.
 
 ## Commands
 ```
 npm run dev        # Vite + Electron with HMR
+npm run dev:browser  # renderer only, in a browser at http://127.0.0.1:5199 with the dev/ mock (no CLIs run)
 npm run check      # tsc --noEmit && eslint (run before finishing any change)
 npm run build      # renderer + main + preload into dist/ and dist-electron/
 npm run package    # electron-builder installers into release/
 RWT_SCREENSHOT=out.png npx electron .            # boot the built app, capture the window, quit
 RWT_SCREENSHOT_JS="document.querySelector('[title^=Edit]').click()" ...   # run JS in the page before capturing
 RWT_USER_DATA=C:/tmp/rwt npx electron .          # isolated data dir (fresh chats)
+node dev/seed-user-data.ts C:/tmp/rwt            # fill a fresh data dir with the sample chats first
 ```
 
 ## Access levels (per participant)
