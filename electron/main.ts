@@ -1,4 +1,5 @@
 import { app, BrowserWindow, session, shell } from 'electron'
+import { theme } from 'magik-design-system/tokens/tokens.json'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -19,7 +20,8 @@ function createWindow() {
     height: 1000,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#0b1220',
+    // Magik's frame colour (dark is the default theme), so nothing flashes before the CSS loads.
+    backgroundColor: theme['dark-cool']['mg-frame'],
     show: false,
     icon: path.join(PUBLIC_DIR, 'icon.svg'),
     webPreferences: {

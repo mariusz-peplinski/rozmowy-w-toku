@@ -1,32 +1,51 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ChatId, DebugRunLog } from '../../../shared/types'
+import { Spinner } from '../../components/Spinner'
 
 function short(text: string, max = 8000): string {
   const t = text.trim()
   return t.length <= max ? t : `${t.slice(0, max)}…`
 }
 
-function badgeClass(status: DebugRunLog['status']): string {
-  if (status === 'running') return 'badge-warning'
-  if (status === 'timeout') return 'badge-warning'
-  if (status === 'error') return 'badge-error'
-  if (status === 'cancelled') return 'badge-neutral'
-  return 'badge-success'
+const STATUS: Record<DebugRunLog['status'], { kind: string; glyph: string }> = {
+  running: { kind: 'run', glyph: '▖' },
+  finished: { kind: 'done', glyph: '✓' },
+  error: { kind: 'error', glyph: '×' },
+  timeout: { kind: 'warn', glyph: '!' },
+  // drawn in CSS by the library (a square); the glyph stays empty
+  cancelled: { kind: 'stopped', glyph: '' },
 }
 
-function Block(props: { label: string; children: string }) {
+function RunStatus(props: { status: DebugRunLog['status'] }) {
+  const s = STATUS[props.status]
   return (
-    <div>
-      <div className="text-xs font-semibold opacity-70">{props.label}</div>
-      <pre className="overflow-auto rounded-box border border-base-300 bg-base-300 p-3 font-mono text-xs">
-        {props.children}
-      </pre>
-    </div>
+    <span className={`mg-status mg-status--${s.kind}`}>
+      {props.status === 'running' ? (
+        <Spinner className="mg-status__glyph" />
+      ) : (
+        <span className="mg-status__glyph" aria-hidden="true">
+          {s.glyph}
+        </span>
+      )}
+      {props.status}
+    </span>
   )
 }
 
-export function DebugPanel(props: { chatId: ChatId; open: boolean }) {
-  const { chatId, open } = props
+function Block(props: { label: string; meta?: string; children: string }) {
+  return (
+    <figure className="mg-code rw-debug__block">
+      <figcaption className="mg-code__caption">
+        <span>{props.label}</span>
+        {props.meta ? <span className="rw-debug__meta">{props.meta}</span> : null}
+      </figcaption>
+      <pre className="mg-code__pre">{props.children}</pre>
+    </figure>
+  )
+}
+
+export function DebugPanel(props: { chatId: ChatId }) {
+  const { chatId } = props
   const [runs, setRuns] = useState<DebugRunLog[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,84 +68,66 @@ export function DebugPanel(props: { chatId: ChatId; open: boolean }) {
   }, [chatId, refresh])
 
   useEffect(() => {
-    if (!open) return
     refresh().catch(() => undefined)
     return window.api.events.onAgentRunStatus((evt) => {
       if (evt.chatId !== chatId) return
       refresh().catch(() => undefined)
     })
-  }, [open, chatId, refresh])
-
-  if (!open) return null
+  }, [chatId, refresh])
 
   return (
-    <div className="space-y-3 border-b border-base-300 bg-base-100 p-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-sm font-semibold opacity-70">Debug</div>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn btn-outline btn-sm" onClick={() => refresh()} disabled={loading}>
-            {loading ? 'Refreshing…' : 'Refresh'}
-          </button>
-          <button className="btn btn-ghost btn-sm text-error" onClick={() => clear()} disabled={loading}>
-            Clear
-          </button>
-        </div>
+    <aside className="mg-detail rw-debug" aria-labelledby="rw-debug-title">
+      <div className="rw-debug__head">
+        <h2 className="mg-rule mg-rule--sub rw-debug__title" id="rw-debug-title">
+          Debug
+        </h2>
+        <button type="button" className="mg-btn mg-btn--secondary mg-btn--xs" onClick={() => refresh()} disabled={loading}>
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
+        <button type="button" className="mg-btn mg-btn--danger mg-btn--xs" onClick={() => clear()} disabled={loading}>
+          <span className="mg-btn__glyph" aria-hidden="true">×</span>Clear
+        </button>
       </div>
 
-      {error ? (
-        <div className="alert alert-error">
-          <div className="whitespace-pre-wrap font-mono text-xs">{error}</div>
-        </div>
-      ) : null}
+      <div className="rw-debug__body">
+        {error ? (
+          <div className="mg-alert mg-alert--error" role="alert">
+            <span className="mg-alert__glyph" aria-hidden="true">×</span>
+            <div className="mg-alert__body">
+              <pre className="rw-alert__detail">{error}</pre>
+            </div>
+          </div>
+        ) : null}
 
-      {runs.length === 0 ? (
-        <div className="text-sm opacity-70">
-          No runs yet. Click an agent to see the executed command, prompt, and output here.
-        </div>
-      ) : null}
+        {runs.length === 0 ? (
+          <p className="mg-hint">No runs yet. Click an agent to see the executed command, prompt, and output here.</p>
+        ) : null}
 
-      <div className="space-y-2">
         {runs.map((r) => (
-          <details
-            key={r.id}
-            className="collapse collapse-arrow border border-base-300 bg-base-200"
-            open={r.status === 'running'}
-          >
-            <summary className="collapse-title">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`badge ${badgeClass(r.status)}`}>{r.status}</span>
-                <span className="font-mono text-xs opacity-80">{r.provider}</span>
-                <span className="text-sm font-semibold">{r.participantDisplayName}</span>
-                <span className="badge badge-ghost badge-sm">access: {r.access}</span>
-                <span className="text-[11px] opacity-60">
-                  {new Date(r.tsStart).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  })}
-                </span>
-                <span className="text-[11px] opacity-60">
-                  {r.trigger === 'mention' ? `mention s${r.tagSessionIndex ?? '?'}` : 'manual'}
-                </span>
-              </div>
+          <details key={r.id} className="mg-disclosure rw-debug__run" open={r.status === 'running'}>
+            <summary className="mg-disclosure__summary">
+              <RunStatus status={r.status} />
+              <span className="rw-debug__who">{r.participantDisplayName}</span>
+              <span className="mg-disclosure__meta">
+                {r.provider} · access: {r.access} ·{' '}
+                {new Date(r.tsStart).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}{' '}
+                · {r.trigger === 'mention' ? `mention s${r.tagSessionIndex ?? '?'}` : 'manual'}
+              </span>
             </summary>
 
-            <div className="collapse-content space-y-3">
+            <div className="mg-disclosure__body rw-debug__blocks">
               <Block label="Command">{[r.command, ...r.args].join(' ')}</Block>
               <Block label="cwd">{r.cwd}</Block>
-
-              <div>
-                <div className="text-xs font-semibold opacity-70">Prompt (preview)</div>
-                <div className="mb-1 text-[11px] opacity-60">{r.promptLength.toLocaleString()} chars</div>
-                <pre className="overflow-auto rounded-box border border-base-300 bg-base-300 p-3 font-mono text-xs">
-                  {r.promptPreview}
-                </pre>
-              </div>
-
+              <Block label="Prompt (preview)" meta={`${r.promptLength.toLocaleString()} chars`}>
+                {r.promptPreview}
+              </Block>
               {r.error ? <Block label="Error">{r.error}</Block> : null}
               {r.stdout ? <Block label="stdout">{short(r.stdout)}</Block> : null}
               {r.stderr ? <Block label="stderr">{short(r.stderr)}</Block> : null}
-
               <Block label="Exit">
                 {JSON.stringify({ exitCode: r.exitCode ?? null, timedOut: r.timedOut ?? false }, null, 2)}
               </Block>
@@ -134,6 +135,6 @@ export function DebugPanel(props: { chatId: ChatId; open: boolean }) {
           </details>
         ))}
       </div>
-    </div>
+    </aside>
   )
 }

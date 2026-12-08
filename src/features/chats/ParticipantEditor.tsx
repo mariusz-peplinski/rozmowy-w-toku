@@ -1,6 +1,6 @@
-import { Folder, Trash2, X } from 'lucide-react'
 import type { AccessLevel, AgentType, ProviderAvailability } from '../../../shared/types'
 import { ACCESS_LEVELS, AGENT_TYPES, PROVIDERS } from '../../../shared/providers'
+import { PALETTE, paletteFor, paletteHex, tone } from '../../lib/palette'
 
 export interface ParticipantDraft {
   key: string
@@ -28,7 +28,9 @@ export function ParticipantEditor(props: {
   const { draft, index, flash, canRemove, disabled, availability, onChange, onRemove } = props
   const provider = PROVIDERS[draft.type]
   const missing = availability ? !availability[draft.type]?.available : false
+  const id = `rw-p-${draft.key}`
   const listId = `models-${draft.key}`
+  const color = paletteFor(draft.colorHex)
 
   async function pickDir() {
     const picked = await window.api.dialog.pickDirectory()
@@ -36,178 +38,188 @@ export function ParticipantEditor(props: {
   }
 
   return (
-    <div className={`rounded-box border border-base-300 bg-base-200 p-4 space-y-4${flash ? ' participantFlash' : ''}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-semibold">
-          <span className="h-3 w-3 rounded-full" style={{ backgroundColor: draft.colorHex }} />
-          <span>
+    <section className={`mg-card mg-card--raised rw-agent${flash ? ' rw-agent--new' : ''}`} aria-labelledby={`${id}-title`}>
+      <header className="mg-card__head rw-agent__head">
+        <h4 className="mg-card__title" id={`${id}-title`}>
+          <span className={tone('mg-tag', draft.colorHex)}>
             Agent {index + 1}: {provider.label}
           </span>
-          {missing ? (
-            <span className="badge badge-warning badge-sm" title={`${provider.command} was not found on PATH`}>
-              not installed
-            </span>
-          ) : null}
-        </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm text-error"
-          onClick={onRemove}
-          disabled={!canRemove || disabled}
-        >
-          <Trash2 className="h-4 w-4" />
-          Remove
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <fieldset className="fieldset p-0">
-          <legend className="fieldset-legend">Type</legend>
-          <select
-            className="select w-full"
-            value={draft.type}
-            onChange={(e) => onChange({ type: e.target.value as AgentType })}
-            disabled={disabled}
-          >
-            {AGENT_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {PROVIDERS[t].label}
-              </option>
-            ))}
-          </select>
-          {provider.note ? <p className="mt-1 text-xs opacity-70">{provider.note}</p> : null}
-        </fieldset>
-
-        <fieldset className="fieldset p-0">
-          <legend className="fieldset-legend">Display name</legend>
-          <input
-            className="input w-full"
-            value={draft.displayName}
-            onChange={(e) => onChange({ displayName: e.target.value })}
-            placeholder="e.g. Reviewer"
-            disabled={disabled}
-          />
-          <p className="mt-1 text-xs opacity-70">Used for @mentions.</p>
-        </fieldset>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <fieldset className="fieldset p-0">
-          <legend className="fieldset-legend">Model</legend>
-          <input
-            className="input w-full"
-            list={listId}
-            value={draft.model}
-            onChange={(e) => onChange({ model: e.target.value })}
-            placeholder="CLI default"
-            disabled={disabled}
-          />
-          <datalist id={listId}>
-            {provider.models.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-          <p className="mt-1 text-xs opacity-70">{provider.modelHint}</p>
-        </fieldset>
-
-        <fieldset className="fieldset p-0">
-          <legend className="fieldset-legend">Bubble color</legend>
-          <div className="flex items-center gap-3">
-            <input
-              type="color"
-              className="h-10 w-16 rounded-box border border-base-300 bg-base-100"
-              value={draft.colorHex}
-              onChange={(e) => onChange({ colorHex: e.target.value })}
-              disabled={disabled}
-              aria-label="Bubble color"
-            />
-            <span className="font-mono text-xs opacity-70">{draft.colorHex}</span>
-          </div>
-        </fieldset>
-      </div>
-
-      <fieldset className="fieldset p-0">
-        <legend className="fieldset-legend">Access</legend>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {ACCESS_LEVELS.map((level) => (
-            <label
-              key={level.value}
-              className={`flex cursor-pointer gap-2 rounded-box border p-2 ${
-                draft.access === level.value ? 'border-primary bg-base-100' : 'border-base-300'
-              }`}
-            >
-              <input
-                type="radio"
-                className="radio radio-sm mt-0.5"
-                name={`access-${draft.key}`}
-                checked={draft.access === level.value}
-                onChange={() => onChange({ access: level.value, ack: level.value === 'write' ? draft.ack : false })}
-                disabled={disabled}
-              />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium">{level.label}</span>
-                <span className="block text-xs opacity-70">{level.description}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      <fieldset className="fieldset p-0">
-        <legend className="fieldset-legend">Working directory override</legend>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => pickDir()} disabled={disabled}>
-            <Folder className="h-4 w-4" />
-            Pick directory
-          </button>
-          {draft.workspaceDir ? (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => onChange({ workspaceDir: '' })}
-              disabled={disabled}
-            >
-              <X className="h-4 w-4" />
-              Clear
-            </button>
-          ) : null}
-          <span className="min-w-0 flex-1 truncate font-mono text-xs opacity-70" title={draft.workspaceDir || undefined}>
-            {draft.workspaceDir || 'inherits chat directory'}
+        </h4>
+        {missing ? (
+          <span className="mg-status mg-status--warn" title={`${provider.command} was not found on PATH`}>
+            <span className="mg-status__glyph" aria-hidden="true">!</span>not installed
           </span>
-        </div>
-      </fieldset>
+        ) : null}
+        <button type="button" className="mg-btn mg-btn--danger mg-btn--xs" onClick={onRemove} disabled={!canRemove || disabled}>
+          <span className="mg-btn__glyph" aria-hidden="true">×</span>Remove
+        </button>
+      </header>
 
-      <fieldset className="fieldset p-0">
-        <legend className="fieldset-legend">Persona (role)</legend>
-        <textarea
-          className="textarea min-h-24 w-full"
-          value={draft.persona}
-          onChange={(e) => onChange({ persona: e.target.value })}
-          placeholder="e.g. You are a nitpicky code reviewer with a pessimistic view on everything."
-          disabled={disabled}
-        />
-      </fieldset>
-
-      {draft.access === 'write' ? (
-        <div className="alert alert-warning items-start">
-          <div>
-            <div className="font-semibold">Full access is enabled</div>
-            <div className="text-sm">
-              This CLI can edit files and run commands in the working directory without asking.
-            </div>
-            <label className="mt-2 flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm"
-                checked={draft.ack}
-                onChange={(e) => onChange({ ack: e.target.checked })}
-                disabled={disabled}
-              />
-              <span className="text-sm">I understand this can execute arbitrary code.</span>
+      <div className="mg-card__body rw-agent__body">
+        <div className="rw-grid-2">
+          <div className="mg-field">
+            <label className="mg-label" htmlFor={`${id}-type`}>
+              Type
             </label>
+            <div className="mg-select">
+              <select
+                id={`${id}-type`}
+                className="mg-input"
+                value={draft.type}
+                onChange={(e) => onChange({ type: e.target.value as AgentType })}
+                disabled={disabled}
+              >
+                {AGENT_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {PROVIDERS[t].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {provider.note ? <p className="mg-hint">{provider.note}</p> : null}
+          </div>
+
+          <div className="mg-field">
+            <label className="mg-label" htmlFor={`${id}-name`}>
+              Display name
+            </label>
+            <input
+              id={`${id}-name`}
+              className="mg-input"
+              value={draft.displayName}
+              onChange={(e) => onChange({ displayName: e.target.value })}
+              placeholder="e.g. Reviewer"
+              disabled={disabled}
+              aria-invalid={draft.displayName.trim() ? undefined : true}
+            />
+            <p className="mg-hint">Used for @mentions.</p>
+          </div>
+
+          <div className="mg-field">
+            <label className="mg-label" htmlFor={`${id}-model`}>
+              Model
+            </label>
+            <input
+              id={`${id}-model`}
+              className="mg-input rw-input--mono"
+              list={listId}
+              value={draft.model}
+              onChange={(e) => onChange({ model: e.target.value })}
+              placeholder="CLI default"
+              disabled={disabled}
+            />
+            <datalist id={listId}>
+              {provider.models.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            <p className="mg-hint">{provider.modelHint}</p>
+          </div>
+
+          <div className="mg-field">
+            <span className="mg-label" id={`${id}-dir-label`}>
+              Working directory override
+            </span>
+            <div className="rw-dir" role="group" aria-labelledby={`${id}-dir-label`}>
+              <button type="button" className="mg-btn mg-btn--secondary mg-btn--sm" onClick={() => pickDir()} disabled={disabled}>
+                Pick directory
+              </button>
+              {draft.workspaceDir ? (
+                <button
+                  type="button"
+                  className="mg-btn mg-btn--ghost mg-btn--sm"
+                  onClick={() => onChange({ workspaceDir: '' })}
+                  disabled={disabled}
+                >
+                  <span className="mg-btn__glyph" aria-hidden="true">×</span>Clear
+                </button>
+              ) : null}
+              <span className="rw-dir__path" title={draft.workspaceDir || undefined}>
+                {draft.workspaceDir || 'inherits chat directory'}
+              </span>
+            </div>
           </div>
         </div>
-      ) : null}
-    </div>
+
+        <div className="mg-field">
+          <span className="mg-label" id={`${id}-color-label`}>
+            Bubble color
+          </span>
+          <div className="rw-swatches" role="group" aria-labelledby={`${id}-color-label`}>
+            {PALETTE.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={`mg-chip mg-chip--sm mg-chip--${c}`}
+                aria-pressed={color === c}
+                onClick={() => onChange({ colorHex: paletteHex(c) })}
+                disabled={disabled}
+              >
+                <span className="mg-chip__tag" aria-hidden="true" />
+                <span className="mg-chip__label">{c}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <fieldset className="mg-fieldset">
+          <legend className="mg-label">Access</legend>
+          <div className="rw-access">
+            {ACCESS_LEVELS.map((level) => (
+              <label key={level.value} className="mg-radio rw-access__opt">
+                <input
+                  type="radio"
+                  name={`access-${draft.key}`}
+                  checked={draft.access === level.value}
+                  onChange={() => onChange({ access: level.value, ack: level.value === 'write' ? draft.ack : false })}
+                  disabled={disabled}
+                />
+                <span className="mg-radio__box" aria-hidden="true" />
+                <span className="rw-access__text">
+                  <span className="rw-access__name">{level.label}</span>
+                  <span className="rw-access__desc">{level.description}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="mg-field">
+          <label className="mg-label" htmlFor={`${id}-persona`}>
+            Persona (role)
+          </label>
+          <textarea
+            id={`${id}-persona`}
+            className="mg-input mg-input--textarea"
+            value={draft.persona}
+            onChange={(e) => onChange({ persona: e.target.value })}
+            placeholder="e.g. You are a nitpicky code reviewer with a pessimistic view on everything."
+            disabled={disabled}
+          />
+        </div>
+
+        {draft.access === 'write' ? (
+          <div className="mg-alert mg-alert--warn" role="status">
+            <span className="mg-alert__glyph" aria-hidden="true">!</span>
+            <div className="mg-alert__body rw-agent__warn">
+              <p>
+                <span className="mg-alert__key">Full access is enabled</span>
+                This CLI can edit files and run commands in the working directory without asking.
+              </p>
+              <label className="mg-check">
+                <input
+                  type="checkbox"
+                  checked={draft.ack}
+                  onChange={(e) => onChange({ ack: e.target.checked })}
+                  disabled={disabled}
+                />
+                <span className="mg-check__box" aria-hidden="true" />
+                I understand this can execute arbitrary code.
+              </label>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </section>
   )
 }

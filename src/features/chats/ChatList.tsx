@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { ChatId, ChatIndexEntry } from '../../../shared/types'
 import { formatRelative } from '../../lib/time'
 
@@ -7,41 +8,40 @@ export function ChatList(props: {
   onSelect: (chatId: ChatId) => void
 }) {
   const { chats, selectedChatId, onSelect } = props
+  const navRef = useRef<HTMLElement>(null)
+
+  // The sidebar's sliding indicator is set up by magik.js; this nav mounts after the script ran.
+  useEffect(() => {
+    if (navRef.current) window.Magik?.refresh(navRef.current)
+  }, [chats.length])
 
   if (chats.length === 0) {
     return (
-      <div className="p-3">
-        <div className="alert">
-          <div>
-            <div className="font-semibold">No chats yet</div>
-            <div className="text-sm opacity-70">Create a chat to start a multi-agent conversation.</div>
-          </div>
-        </div>
+      <div className="rw-chatlist__empty">
+        <p className="rw-chatlist__empty-title">No chats yet</p>
+        <p className="mg-hint">Create a chat to start a multi-agent conversation.</p>
       </div>
     )
   }
 
   return (
-    <ul className="space-y-2">
-      {chats.map((c) => {
-        const active = selectedChatId === c.id
-        return (
-          <li key={c.id} className="list-none">
+    <nav className="mg-sidebar__nav rw-chatlist" aria-label="Chats" ref={navRef}>
+      <ul className="mg-sidebar__list">
+        {chats.map((c) => (
+          <li key={c.id}>
             <button
-              className={`w-full rounded-box border p-3 text-left transition-all hover:bg-base-200 hover:shadow ${
-                active ? 'border-primary bg-primary/10 shadow' : 'border-base-300 bg-base-100'
-              }`}
+              type="button"
+              className="mg-sidebar__link rw-chatlist__item"
+              aria-current={selectedChatId === c.id ? 'page' : undefined}
               onClick={() => onSelect(c.id)}
               title={c.title}
             >
-              <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 flex-1 truncate font-medium">{c.title}</span>
-                <span className="shrink-0 text-[11px] opacity-60">{formatRelative(c.updatedAt)}</span>
-              </div>
+              <span className="rw-chatlist__title">{c.title}</span>
+              <span className="rw-chatlist__when">{formatRelative(c.updatedAt)}</span>
             </button>
           </li>
-        )
-      })}
-    </ul>
+        ))}
+      </ul>
+    </nav>
   )
 }

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bug, MessageSquarePlus, Pencil, Send, Square, Trash2, Users } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Chat, ChatIndexEntry, Message, ParticipantId } from '../../../shared/types'
 import { DebugPanel } from '../debug/DebugPanel'
 import { MessageBubble } from './MessageBubble'
 import { createMentionRemarkPlugin, findMentionQuery, withEveryone, type MentionQuery } from '../../lib/mentions'
+import { tone } from '../../lib/palette'
+import { Spinner } from '../../components/Spinner'
+import { useModalDialog } from '../../components/useModalDialog'
 
 interface MentionOption {
   id: string
@@ -11,9 +13,12 @@ interface MentionOption {
   insertText: string
 }
 
+const MENTION_LIST_ID = 'rw-mention-list'
+
+/** Participant colour for a message author; '' (neutral) for the user. */
 function participantColor(chat: Chat, authorId: ParticipantId | 'user'): string {
-  if (authorId === 'user') return '#d9dde3'
-  return chat.participants.find((p) => p.id === authorId)?.colorHex || '#888888'
+  if (authorId === 'user') return ''
+  return chat.participants.find((p) => p.id === authorId)?.colorHex ?? ''
 }
 
 function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
@@ -23,23 +28,69 @@ function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
   return [...byId.values()].sort((a, b) => a.ts.localeCompare(b.ts))
 }
 
+function EmptyPlate(props: { onOpenNewChat: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (ref.current) window.Magik?.init(ref.current)
+  }, [])
+  return (
+    <div className="mg-empty rw-empty" ref={ref}>
+      <pre className="mg-ascii__art mg-empty__art" data-mg-ascii="plate" aria-hidden="true" />
+      <h1 className="rw-empty__title">Pick a chat</h1>
+      <p className="mg-empty__text">
+        Choose a chat from the sidebar, or create a new one to start a multi-agent conversation.
+      </p>
+      <button type="button" className="mg-btn mg-btn--primary mg-btn--sm" onClick={props.onOpenNewChat}>
+        <span className="mg-btn__glyph" aria-hidden="true">+</span>New chat
+      </button>
+    </div>
+  )
+}
+
+function ConfirmDelete(props: { title: string; onClose: (confirmed: boolean) => void }) {
+  const { ref } = useModalDialog((value) => props.onClose(value === 'confirm'))
+  return (
+    <dialog ref={ref} className="mg-dialog" aria-labelledby="rw-delete-title" aria-describedby="rw-delete-text">
+      <form className="mg-dialog__body" method="dialog">
+        <h2 className="mg-dialog__title" id="rw-delete-title">
+          Delete “{props.title}”?
+        </h2>
+        <p className="mg-dialog__text" id="rw-delete-text">
+          Delete this chat and all of its messages? This cannot be undone.
+        </p>
+        <div className="mg-dialog__footer">
+          <button className="mg-btn mg-btn--secondary" type="submit" value="cancel" data-autofocus>
+            Cancel
+          </button>
+          <button className="mg-btn mg-btn--danger" type="submit" value="confirm">
+            <span className="mg-btn__glyph" aria-hidden="true">×</span>Delete chat
+          </button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
 export function ChatView(props: {
   indexEntry: ChatIndexEntry | null
   chat: Chat | null
   messages: Message[]
   loading: boolean
+  /** Opens the chat list; only shown while the window is too narrow for the sidebar. */
+  navButton: ReactNode
   onRefresh: () => void
   onMessagesChanged: (messages: Message[]) => void
   onOpenNewChat: () => void
   onEditChat: () => void
   onDeleted: () => void
 }) {
-  const { indexEntry, chat, messages, loading, onMessagesChanged, onRefresh, onOpenNewChat, onEditChat, onDeleted } =
+  const { indexEntry, chat, messages, loading, navButton, onMessagesChanged, onRefresh, onOpenNewChat, onEditChat, onDeleted } =
     props
   const [composeText, setComposeText] = useState('')
   const [sending, setSending] = useState(false)
   const [typingIds, setTypingIds] = useState<Set<string>>(() => new Set())
   const [debugOpen, setDebugOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [mentionPaused, setMentionPaused] = useState(false)
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -77,12 +128,11 @@ export function ChatView(props: {
   }, [participants])
 
   const mentionColors = useMemo(() => {
-    const map = new Map<string, string>()
-    map.set('@everyone', '#f59e0b')
+    const map = new Map<string, string | null>()
+    map.set('@everyone', null)
     for (const p of participants) {
-      const color = p.colorHex || '#f59e0b'
-      if (p.handle.trim()) map.set(`@${p.handle.trim().toLowerCase()}`, color)
-      if (p.displayName.trim()) map.set(`@${p.displayName.trim().toLowerCase()}`, color)
+      if (p.handle.trim()) map.set(`@${p.handle.trim().toLowerCase()}`, p.colorHex)
+      if (p.displayName.trim()) map.set(`@${p.displayName.trim().toLowerCase()}`, p.colorHex)
     }
     return map
   }, [participants])
@@ -119,6 +169,7 @@ export function ChatView(props: {
     setMentionQuery(null)
     setMentionIndex(0)
     setActionError(null)
+    setConfirmDelete(false)
     typingCountsRef.current.clear()
     setTypingIds(new Set())
   }, [chatId])
@@ -239,7 +290,6 @@ export function ChatView(props: {
 
   async function deleteChat() {
     if (!chatId) return
-    if (!window.confirm('Delete this chat and all of its messages? This cannot be undone.')) return
     try {
       await window.api.chats.delete(chatId)
       onDeleted()
@@ -250,185 +300,160 @@ export function ChatView(props: {
 
   if (!chat) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-md space-y-3 text-center">
-          <div className="text-xl font-bold">Pick a chat</div>
-          <div className="text-sm opacity-70">
-            Choose a chat from the sidebar, or create a new one to start a multi-agent conversation.
-          </div>
-          <button className="btn btn-primary btn-sm" onClick={onOpenNewChat}>
-            <MessageSquarePlus className="h-4 w-4" />
-            New chat
-          </button>
-        </div>
+      <div className="rw-chat rw-chat--empty">
+        <div className="rw-chat__nav">{navButton}</div>
+        <EmptyPlate onOpenNewChat={onOpenNewChat} />
       </div>
     )
   }
 
   const running = typingIds.size > 0
+  const title = indexEntry?.title || chat.title
+  const mentionOpen = mentionQuery !== null && filteredMentionOptions.length > 0
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="sticky top-0 z-10 border-b border-base-300 bg-base-100 p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold">{indexEntry?.title || chat.title}</h1>
-            <div className="mt-1 truncate text-sm opacity-70" title={context || undefined}>
-              {context || 'No context set for this chat.'}
-            </div>
-            {chat.workspaceDir ? (
-              <div className="mt-1 truncate font-mono text-xs opacity-60" title={chat.workspaceDir}>
-                {chat.workspaceDir}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button className="btn btn-outline btn-sm" onClick={onEditChat} title="Edit chat context and participants">
-              <Pencil className="h-4 w-4" />
-              Edit
-            </button>
-            <button
-              className="btn btn-outline btn-sm"
-              onClick={() => setDebugOpen((v) => !v)}
-              title="Show provider commands and outputs"
-            >
-              <Bug className="h-4 w-4" />
-              {debugOpen ? 'Hide debug' : 'Debug'}
-            </button>
-            <button className="btn btn-ghost btn-sm text-error" onClick={() => deleteChat()} title="Delete this chat">
-              <Trash2 className="h-4 w-4" />
-              Delete
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {participants.map((p) => {
-            const isRunning = typingIds.has(p.id)
-            return (
-              <button
-                key={p.id}
-                className="btn btn-outline btn-sm min-w-0"
-                disabled={isRunning}
-                title={`Ask ${p.displayName} to respond now`}
-                onClick={() => runAgent(p.id)}
-              >
-                {isRunning ? (
-                  <span className="loading loading-spinner loading-xs" />
-                ) : (
-                  <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: p.colorHex }} />
-                )}
-                <span className="max-w-56 truncate">{p.displayName}</span>
-                {p.model ? <span className="badge badge-ghost badge-xs font-mono">{p.model}</span> : null}
-                {p.access !== 'none' ? (
-                  <span className={`badge badge-xs ${p.access === 'write' ? 'badge-warning' : 'badge-info'}`}>
-                    {p.access}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-
-          {running ? (
-            <button
-              className="btn btn-error btn-sm"
-              onClick={() => window.api.agents.cancel(chat.id).catch(() => undefined)}
-              title="Kill every running CLI in this chat"
-            >
-              <Square className="h-4 w-4" />
-              Stop
-            </button>
+    <div className={`rw-chat${debugOpen ? ' rw-chat--debug' : ''}`}>
+      <header className="rw-chat__head">
+        {navButton}
+        <div className="rw-chat__titles">
+          <h1 className="rw-chat__title">{title}</h1>
+          <p className="rw-chat__context" title={context || undefined}>
+            {context || 'No context set for this chat.'}
+          </p>
+          {chat.workspaceDir ? (
+            <p className="rw-chat__dir" title={chat.workspaceDir}>
+              {chat.workspaceDir}
+            </p>
           ) : null}
+        </div>
+        <div className="rw-chat__actions">
+          <button type="button" className="mg-btn mg-btn--secondary mg-btn--sm" onClick={onEditChat} title="Edit chat context and participants">
+            Edit
+          </button>
+          <button
+            type="button"
+            className="mg-btn mg-btn--secondary mg-btn--sm"
+            aria-pressed={debugOpen}
+            onClick={() => setDebugOpen((v) => !v)}
+            title="Show provider commands and outputs"
+          >
+            {debugOpen ? 'Hide debug' : 'Debug'}
+          </button>
+          <button type="button" className="mg-btn mg-btn--danger mg-btn--sm" onClick={() => setConfirmDelete(true)} title="Delete this chat">
+            <span className="mg-btn__glyph" aria-hidden="true">×</span>Delete
+          </button>
         </div>
       </header>
 
-      <DebugPanel chatId={chat.id} open={debugOpen} />
+      {debugOpen ? <DebugPanel chatId={chat.id} /> : null}
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto bg-base-200 p-4" ref={timelineRef}>
-        {loading ? (
-          <div className="flex items-center gap-2 opacity-70">
-            <span className="loading loading-spinner loading-sm" aria-hidden="true" />
-            <span className="text-sm">Loading…</span>
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="text-sm opacity-70">No messages yet. Say something to start.</div>
-        ) : null}
+      <div className="rw-thread" ref={timelineRef}>
+        <div className="rw-thread__inner">
+          {loading ? (
+            <p className="rw-note">
+              <Spinner className="rw-note__spin" />
+              Loading…
+            </p>
+          ) : messages.length === 0 ? (
+            <div className="mg-msg mg-msg--system">
+              <p className="mg-msg__body">No messages yet. Say something to start.</p>
+            </div>
+          ) : null}
 
-        {messages.map((m) => (
-          <MessageBubble
-            key={m.id}
-            message={m}
-            color={participantColor(chat, m.authorId)}
-            mentionPlugin={mentionPlugin}
-            mentionColors={mentionColors}
-            onDelete={handleDeleteMessage}
-          />
-        ))}
+          {messages.map((m) => (
+            <MessageBubble
+              key={m.id}
+              message={m}
+              color={participantColor(chat, m.authorId)}
+              mentionPlugin={mentionPlugin}
+              mentionColors={mentionColors}
+              onDelete={handleDeleteMessage}
+            />
+          ))}
 
-        {typingNames.length > 0 ? (
-          <div className="flex items-center gap-2 opacity-70">
-            <span className="loading loading-dots loading-sm" aria-hidden="true" />
-            <span className="text-sm">
+          {typingNames.length > 0 ? (
+            <p className="rw-note" aria-live="polite">
+              <Spinner className="rw-note__spin" />
               {typingNames.join(', ')} {typingNames.length === 1 ? 'is' : 'are'} typing…
-            </span>
-          </div>
-        ) : null}
+            </p>
+          ) : null}
+        </div>
       </div>
 
-      <div className="border-t border-base-300 bg-base-100 p-4">
-        <div className="space-y-3">
-          {actionError ? (
-            <div className="alert alert-error">
-              <div className="min-w-0">
-                <div className="whitespace-pre-wrap font-mono text-xs">{actionError}</div>
-              </div>
-              <button className="btn btn-ghost btn-xs" onClick={() => setActionError(null)}>
-                Dismiss
-              </button>
+      <div className="rw-chat__foot">
+        <div className="rw-compose">
+          {actionError || mentionPaused ? (
+            <div className="mg-alerts rw-compose__alerts">
+              {actionError ? (
+                <div className="mg-alert mg-alert--error rw-alert" role="alert">
+                  <span className="mg-alert__glyph" aria-hidden="true">×</span>
+                  <div className="mg-alert__body">
+                    <pre className="rw-alert__detail">{actionError}</pre>
+                  </div>
+                  <button type="button" className="mg-btn mg-btn--ghost mg-btn--xs" onClick={() => setActionError(null)}>
+                    Dismiss
+                  </button>
+                </div>
+              ) : null}
+
+              {mentionPaused ? (
+                <div className="mg-alert mg-alert--warn rw-alert" role="status">
+                  <span className="mg-alert__glyph" aria-hidden="true">!</span>
+                  <p className="mg-alert__body">
+                    <span className="mg-alert__key">Auto replies paused</span>
+                    Mention limit reached.
+                  </p>
+                  <button
+                    type="button"
+                    className="mg-btn mg-btn--secondary mg-btn--sm"
+                    onClick={() => window.api.mentions.resume(chat.id).catch(() => undefined)}
+                  >
+                    Let them continue
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
-          {mentionPaused ? (
-            <div className="alert alert-warning">
-              <div>
-                <div className="font-semibold">Auto replies paused</div>
-                <div className="text-sm">Mention limit reached.</div>
-              </div>
-              <button
-                className="btn btn-outline btn-sm"
-                onClick={() => window.api.mentions.resume(chat.id).catch(() => undefined)}
-              >
-                Let them continue
-              </button>
-            </div>
+          <div className="rw-compose__field">
+          {mentionOpen ? (
+            <ul className="mg-menu__list mg-menu__list--up rw-mentions" id={MENTION_LIST_ID} role="listbox" aria-label="Mention">
+              {filteredMentionOptions.map((option, i) => (
+                <li
+                  key={option.id}
+                  id={`${MENTION_LIST_ID}-${i}`}
+                  role="option"
+                  aria-selected={i === mentionIndex}
+                  className="mg-menu__item"
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    insertMention(option)
+                  }}
+                >
+                  <span className="rw-mentions__label">{option.label}</span>
+                </li>
+              ))}
+            </ul>
           ) : null}
 
-          {mentionQuery && filteredMentionOptions.length > 0 ? (
-            <div className="w-full rounded-box border border-base-300 bg-base-100 p-1 shadow">
-              <ul className="menu menu-md max-h-56 w-full overflow-auto">
-                {filteredMentionOptions.map((option, i) => (
-                  <li key={option.id}>
-                    <button
-                      className={i === mentionIndex ? 'menu-active font-semibold' : undefined}
-                      onMouseDown={(e) => {
-                        e.preventDefault()
-                        insertMention(option)
-                      }}
-                    >
-                      {option.label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+          <form
+            className="mg-composer"
+            onSubmit={(e) => {
+              e.preventDefault()
+              send(composeText)
+            }}
+          >
             <textarea
               ref={textareaRef}
-              className="textarea h-24 min-h-24 w-full resize-none"
+              className="mg-composer__input"
+              rows={3}
               value={composeText}
+              aria-label="Message"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={mentionOpen}
+              aria-controls={mentionOpen ? MENTION_LIST_ID : undefined}
+              aria-activedescendant={mentionOpen ? `${MENTION_LIST_ID}-${mentionIndex}` : undefined}
               placeholder="Message as you… (Shift+Enter for a new line)"
               onChange={(e) => {
                 const next = e.target.value
@@ -466,28 +491,74 @@ export function ChatView(props: {
                 }
               }}
             />
-            <div className="flex gap-2 sm:flex-col">
-              <button
-                className="btn btn-primary"
-                disabled={!composeText.trim() || sending}
-                onClick={() => send(composeText)}
-              >
-                <Send className="h-4 w-4" />
-                {sending ? 'Sending…' : 'Send'}
-              </button>
-              <button
-                className="btn btn-outline"
-                disabled={!composeText.trim() || sending}
-                title="Send this message and ask every agent to reply"
-                onClick={() => send(withEveryone(composeText))}
-              >
-                <Users className="h-4 w-4" />
-                Ask everyone
-              </button>
+            <div className="mg-composer__bar">
+              <div className="mg-composer__options rw-roster" role="group" aria-label="Ask an agent to respond">
+                {participants.map((p) => {
+                  const isRunning = typingIds.has(p.id)
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`${tone('mg-chip', p.colorHex)} mg-chip--sm rw-roster__chip`}
+                      disabled={isRunning}
+                      title={`Ask ${p.displayName} to respond now`}
+                      onClick={() => runAgent(p.id)}
+                    >
+                      {isRunning ? <Spinner className="rw-roster__spin" /> : <span className="mg-chip__tag" aria-hidden="true" />}
+                      <span className="mg-chip__label">{p.displayName}</span>
+                      {p.model ? <span className="mg-chip__meta">{p.model}</span> : null}
+                      {p.access === 'write' ? (
+                        <span className="mg-status mg-status--warn mg-status--plain rw-roster__access">
+                          <span className="mg-status__glyph" aria-hidden="true">!</span>write
+                        </span>
+                      ) : p.access === 'read' ? (
+                        <span className="rw-roster__access">read</span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+
+                {running ? (
+                  <button
+                    type="button"
+                    className="mg-btn mg-btn--danger mg-btn--sm"
+                    onClick={() => window.api.agents.cancel(chat.id).catch(() => undefined)}
+                    title="Kill every running CLI in this chat"
+                  >
+                    <span className="mg-btn__glyph" aria-hidden="true">×</span>Stop
+                  </button>
+                ) : null}
+              </div>
+              <div className="rw-compose__send">
+                <button
+                  type="button"
+                  className="mg-btn mg-btn--secondary mg-btn--sm"
+                  disabled={!composeText.trim() || sending}
+                  title="Send this message and ask every agent to reply"
+                  onClick={() => send(withEveryone(composeText))}
+                >
+                  Ask everyone
+                </button>
+                <button type="submit" className="mg-btn mg-btn--primary mg-btn--sm" disabled={!composeText.trim() || sending}>
+                  {sending ? 'Sending…' : 'Send'}
+                  <kbd className="mg-kbd">Enter</kbd>
+                </button>
+              </div>
             </div>
+          </form>
           </div>
         </div>
       </div>
+
+      {confirmDelete ? (
+        <ConfirmDelete
+          title={title}
+          onClose={(confirmed) => {
+            setConfirmDelete(false)
+            if (confirmed) void deleteChat()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

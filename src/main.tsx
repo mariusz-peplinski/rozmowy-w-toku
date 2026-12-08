@@ -1,12 +1,10 @@
+import './lib/legacyTheme'
+import 'magik-design-system/magik.css'
+import 'magik-design-system'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.tsx'
-import './index.css'
-
-// Set theme before the first paint to avoid a flash of unthemed UI.
-const savedTheme = localStorage.getItem('theme')
-const initialTheme = savedTheme === 'light' ? 'light' : 'dark'
-document.documentElement.dataset.theme = initialTheme
+import './styles.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -1,20 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Folder, Plus, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat, ParticipantInput, ProviderAvailability } from '../../../shared/types'
 import { ParticipantEditor, type ParticipantDraft } from './ParticipantEditor'
-
-const COLOR_PALETTE = [
-  '#ffcc00',
-  '#74d6ff',
-  '#a78bfa',
-  '#34d399',
-  '#fb7185',
-  '#60a5fa',
-  '#f97316',
-  '#22c55e',
-  '#e879f9',
-  '#fda4af',
-] as const
+import { PALETTE, paletteHex } from '../../lib/palette'
+import { Spinner } from '../../components/Spinner'
+import { useModalDialog } from '../../components/useModalDialog'
 
 function newKey(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
@@ -23,8 +12,9 @@ function newKey(): string {
 
 function pickColor(used: string[]): string {
   const taken = new Set(used.map((c) => c.toLowerCase()))
-  const free = COLOR_PALETTE.filter((c) => !taken.has(c.toLowerCase()))
-  const pool = free.length > 0 ? free : COLOR_PALETTE
+  const all = PALETTE.map(paletteHex)
+  const free = all.filter((c) => !taken.has(c.toLowerCase()))
+  const pool = free.length > 0 ? free : all
   return pool[Math.floor(Math.random() * pool.length)]!
 }
 
@@ -48,7 +38,7 @@ function defaultDrafts(): ParticipantDraft[] {
       key: newKey(),
       type: 'claude',
       displayName: 'Claude',
-      colorHex: '#ffcc00',
+      colorHex: paletteHex('yellow'),
       persona: 'You are a careful reviewer. Verify claims, question assumptions, point out risks.',
       model: '',
       access: 'read',
@@ -59,7 +49,7 @@ function defaultDrafts(): ParticipantDraft[] {
       key: newKey(),
       type: 'codex',
       displayName: 'Codex',
-      colorHex: '#74d6ff',
+      colorHex: paletteHex('cyan'),
       persona: 'You are a pragmatic engineer. Be direct, rigorous, and helpful.',
       model: '',
       access: 'read',
@@ -112,6 +102,13 @@ export function ChatDialog(props: ChatDialogProps) {
   const [availability, setAvailability] = useState<ProviderAvailability | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const savedRef = useRef<Chat | null>(null)
+
+  // Every close (Escape, backdrop, Cancel, after saving) arrives here once the fade has finished.
+  const dialog = useModalDialog(() => {
+    if (savedRef.current) onSaved(savedRef.current)
+    else onClose()
+  })
 
   const blocked = useMemo(
     () =>
@@ -139,13 +136,16 @@ export function ChatDialog(props: ChatDialogProps) {
     return () => window.clearTimeout(t)
   }, [flashKey])
 
+  // While saving, Escape must not close the dialog. magik.js closes modals from a capturing
+  // `cancel` listener, so stop the key before it becomes a cancel; the backdrop is set to static below.
   useEffect(() => {
+    if (!busy) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !busy) onClose()
+      if (e.key === 'Escape') e.preventDefault()
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [busy, onClose])
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [busy])
 
   function patchDraft(key: string, patch: Partial<ParticipantDraft>) {
     setDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, ...patch } : d)))
@@ -185,7 +185,8 @@ export function ChatDialog(props: ChatDialogProps) {
               workspaceDir: dir,
               participants,
             })
-      onSaved(saved)
+      savedRef.current = saved
+      dialog.close('saved')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -194,120 +195,122 @@ export function ChatDialog(props: ChatDialogProps) {
   }
 
   return (
-    <dialog open className="modal" onCancel={onClose} onClose={onClose}>
-      <div className="modal-box max-h-[88vh] w-11/12 max-w-5xl">
-        <h3 className="text-lg font-bold">{mode === 'edit' ? 'Edit chat' : 'New chat'}</h3>
+    <dialog
+      ref={dialog.ref}
+      className="mg-dialog mg-dialog--lg rw-chat-dialog"
+      aria-labelledby="rw-chat-dialog-title"
+      data-mg-backdrop={busy ? 'static' : undefined}
+    >
+      <div className="mg-dialog__body">
+        <h2 className="mg-dialog__title" id="rw-chat-dialog-title">
+          {mode === 'edit' ? 'Edit chat' : 'New chat'}
+        </h2>
 
-        <div className="mt-4 space-y-5">
-          {error ? (
-            <div className="alert alert-error">
-              <div>
-                <div className="font-semibold">Could not save the chat</div>
-                <div className="whitespace-pre-wrap font-mono text-xs">{error}</div>
-              </div>
+        {error ? (
+          <div className="mg-alert mg-alert--error" role="alert">
+            <span className="mg-alert__glyph" aria-hidden="true">×</span>
+            <div className="mg-alert__body">
+              <span className="mg-alert__key">Could not save the chat</span>
+              <pre className="rw-alert__detail">{error}</pre>
             </div>
-          ) : null}
-
-          <div className="rounded-box border border-base-300 bg-base-200 p-4 space-y-4">
-            <fieldset className="fieldset p-0">
-              <legend className="fieldset-legend">Title{mode === 'create' ? ' (optional)' : ''}</legend>
-              <input
-                className="input w-full"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Refactor discussion"
-                disabled={busy}
-              />
-            </fieldset>
-
-            <fieldset className="fieldset p-0">
-              <legend className="fieldset-legend">Chat context</legend>
-              <textarea
-                className="textarea min-h-28 w-full"
-                value={context}
-                onChange={(e) => setContext(e.target.value)}
-                placeholder="What is this discussion about? Add constraints, goals, and relevant context here."
-                disabled={busy}
-              />
-              <p className="mt-1 text-xs opacity-70">Sent to every agent with each message.</p>
-            </fieldset>
-
-            <fieldset className="fieldset p-0">
-              <legend className="fieldset-legend">Working directory (optional)</legend>
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => pickChatDir()} disabled={busy}>
-                  <Folder className="h-4 w-4" />
-                  Pick directory
-                </button>
-                {workspaceDir ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setWorkspaceDir('')}
-                    disabled={busy}
-                  >
-                    <X className="h-4 w-4" />
-                    Clear
-                  </button>
-                ) : null}
-                <span className="min-w-0 flex-1 truncate font-mono text-xs opacity-70" title={workspaceDir || undefined}>
-                  {workspaceDir || 'No directory selected'}
-                </span>
-              </div>
-              <p className="mt-1 text-xs opacity-70">
-                Agents with read or write access run inside this directory. Each agent can override it below.
-              </p>
-            </fieldset>
           </div>
+        ) : null}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="font-semibold">Participants ({drafts.length})</div>
-              <div className="text-sm opacity-70">Each agent is a separate CLI process.</div>
-            </div>
-            <button type="button" className="btn btn-primary btn-sm" onClick={addDraft} disabled={busy}>
-              <Plus className="h-4 w-4" />
-              Add agent
-            </button>
-          </div>
-
-          {drafts.map((d, i) => (
-            <ParticipantEditor
-              key={d.key}
-              draft={d}
-              index={i}
-              flash={d.key === flashKey}
-              canRemove={drafts.length > 1}
+        <div className="rw-form">
+          <div className="mg-field">
+            <label className="mg-label" htmlFor="rw-chat-title">
+              Title{mode === 'create' ? ' (optional)' : ''}
+            </label>
+            <input
+              id="rw-chat-title"
+              className="mg-input"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Refactor discussion"
               disabled={busy}
-              availability={availability}
-              onChange={(patch) => patchDraft(d.key, patch)}
-              onRemove={() => setDrafts((prev) => prev.filter((p) => p.key !== d.key))}
+              data-autofocus
             />
-          ))}
+          </div>
+
+          <div className="mg-field">
+            <label className="mg-label" htmlFor="rw-chat-context">
+              Chat context
+            </label>
+            <textarea
+              id="rw-chat-context"
+              className="mg-input mg-input--textarea"
+              value={context}
+              onChange={(e) => setContext(e.target.value)}
+              placeholder="What is this discussion about? Add constraints, goals, and relevant context here."
+              disabled={busy}
+              aria-describedby="rw-chat-context-hint"
+            />
+            <p className="mg-hint" id="rw-chat-context-hint">
+              Sent to every agent with each message.
+            </p>
+          </div>
+
+          <div className="mg-field">
+            <span className="mg-label" id="rw-chat-dir-label">
+              Working directory (optional)
+            </span>
+            <div className="rw-dir" role="group" aria-labelledby="rw-chat-dir-label">
+              <button type="button" className="mg-btn mg-btn--secondary mg-btn--sm" onClick={() => pickChatDir()} disabled={busy}>
+                Pick directory
+              </button>
+              {workspaceDir ? (
+                <button type="button" className="mg-btn mg-btn--ghost mg-btn--sm" onClick={() => setWorkspaceDir('')} disabled={busy}>
+                  <span className="mg-btn__glyph" aria-hidden="true">×</span>Clear
+                </button>
+              ) : null}
+              <span className="rw-dir__path" title={workspaceDir || undefined}>
+                {workspaceDir || 'No directory selected'}
+              </span>
+            </div>
+            <p className="mg-hint">Agents with read or write access run inside this directory. Each agent can override it below.</p>
+          </div>
         </div>
 
-        <div className="modal-action">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => submit()}
-            disabled={busy || blocked}
-            title={blocked ? 'Every agent needs a name, and full access must be acknowledged.' : undefined}
-          >
-            {busy ? <span className="loading loading-spinner loading-xs" /> : null}
-            {mode === 'edit' ? 'Save changes' : 'Create chat'}
+        <div className="rw-participants__head">
+          <div className="rw-participants__title">
+            <h3 className="mg-rule mg-rule--sub">Participants ({drafts.length})</h3>
+            <p className="mg-hint">Each agent is a separate CLI process.</p>
+          </div>
+          <button type="button" className="mg-btn mg-btn--secondary mg-btn--sm" onClick={addDraft} disabled={busy}>
+            <span className="mg-btn__glyph" aria-hidden="true">+</span>Add agent
           </button>
         </div>
+
+        {drafts.map((d, i) => (
+          <ParticipantEditor
+            key={d.key}
+            draft={d}
+            index={i}
+            flash={d.key === flashKey}
+            canRemove={drafts.length > 1}
+            disabled={busy}
+            availability={availability}
+            onChange={(patch) => patchDraft(d.key, patch)}
+            onRemove={() => setDrafts((prev) => prev.filter((p) => p.key !== d.key))}
+          />
+        ))}
       </div>
 
-      <form method="dialog" className="modal-backdrop">
-        <button type="button" onClick={() => (busy ? undefined : onClose())}>
-          close
+      <div className="mg-dialog__footer">
+        <button type="button" className="mg-btn mg-btn--secondary" onClick={() => dialog.close('cancel')} disabled={busy}>
+          Cancel
         </button>
-      </form>
+        <button
+          type="button"
+          className="mg-btn mg-btn--primary"
+          onClick={() => submit()}
+          disabled={busy || blocked}
+          title={blocked ? 'Every agent needs a name, and full access must be acknowledged.' : undefined}
+        >
+          {busy ? <Spinner className="mg-btn__glyph" /> : null}
+          {mode === 'edit' ? 'Save changes' : 'Create chat'}
+        </button>
+      </div>
     </dialog>
   )
 }

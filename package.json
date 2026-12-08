@@ -12,7 +12,7 @@
     "package": "npm run build && electron-builder"
   },
   "dependencies": {
-    "lucide-react": "^0.575.0",
+    "magik-design-system": "git+https://github.com/mariusz-peplinski/magik-design-system.git#v0.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-markdown": "^10.1.0",
@@ -20,19 +20,16 @@
     "unist-util-visit": "^5.1.0"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^18.2.64",
     "@types/react-dom": "^18.2.21",
     "@typescript-eslint/eslint-plugin": "^7.1.1",
     "@typescript-eslint/parser": "^7.1.1",
     "@vitejs/plugin-react": "^6.1.1",
-    "daisyui": "^5.7.28",
     "electron": "^44.2.0",
     "electron-builder": "^26.15.3",
     "eslint": "^8.57.0",
     "eslint-plugin-react-hooks": "^4.6.0",
     "eslint-plugin-react-refresh": "^0.4.5",
-    "tailwindcss": "^4.3.3",
     "typescript": "^5.2.2",
     "vite": "^8.2.2",
     "vite-plugin-electron": "^1.1.2",
