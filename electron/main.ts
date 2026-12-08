@@ -23,7 +23,8 @@ function createWindow() {
     // Magik's frame colour (dark is the default theme), so nothing flashes before the CSS loads.
     backgroundColor: theme['dark-cool']['mg-frame'],
     show: false,
-    icon: path.join(PUBLIC_DIR, 'icon.svg'),
+    // Electron cannot load an SVG as a window icon (nativeImage stays empty), so this is the PNG made from icon.svg.
+    icon: path.join(PUBLIC_DIR, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
       contextIsolation: true,
