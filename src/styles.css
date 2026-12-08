@@ -133,20 +133,7 @@ body { overflow: hidden; }
   letter-spacing: var(--mg-tracking-heading);
 }
 
-/* ---- messages: mg-msg--agent (speaker line + prose) and the mg-msg--user bubble ---- */
-/* the user bubble has no actions slot in the library: Copy/Delete share the label's line */
-.rw-umsg__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--mg-space-1) var(--mg-space-3); min-height: var(--mg-control-xs); }
-/* the message tools show on hover or keyboard focus, as before the restyle */
-.rw-msg__actions { opacity: 0; transition: opacity var(--mg-dur-fast) var(--mg-ease); }
-.mg-msg:hover .rw-msg__actions,
-.mg-msg:focus-within .rw-msg__actions { opacity: 1; }
-/* hidden tools must not take space: when a long speaker line wraps (a narrow thread beside the debug panel)
-   mg-msg__actions would drop to a blank row of its own, so on an answer they float over the line's end */
-.mg-msg--agent { position: relative; }
-.mg-msg--agent .rw-msg__actions { position: absolute; top: 0; right: 0; padding-left: var(--mg-space-2); background: var(--mg-panel); }
-/* an @mention: the library's inline tag, in ink and medium so it stands out from the answer's grey text */
-.rw-mention { color: var(--mg-ink); font-weight: var(--mg-weight-medium); white-space: nowrap; }
-
+/* messages are the library's mg-msg (speaker line, revealed actions, mg-mention): no app CSS */
 .rw-note { display: flex; align-items: center; gap: var(--mg-space-2); margin: 0; color: var(--mg-mute); font-size: var(--mg-text-small); }
 .rw-note__spin,
 .rw-roster__spin { color: var(--mg-info); }
@@ -190,8 +177,6 @@ body { overflow: hidden; }
 .rw-debug__run .mg-disclosure__summary { flex-wrap: wrap; row-gap: 2px; }
 .rw-debug__who { min-width: 0; color: var(--mg-ink); }
 .rw-debug__blocks { display: grid; gap: var(--mg-space-fine-10); padding-left: 0; }
-/* the compact caption leaves 3px on the right for a Copy button; plain meta text needs the left padding's room */
-.rw-debug__meta { margin-right: var(--mg-space-2); font-family: var(--mg-font-mono); letter-spacing: 0; }
 /* command lines and outputs are long: wrap them, and cap a block's height */
 .rw-debug__block .mg-code__pre { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -243,9 +228,4 @@ body { overflow: hidden; }
 @media (max-width: 640px) {
   .rw-grid-2,
   .rw-access { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rw-msg__actions,
-  .rw-agent { transition: none !important; animation: none !important; }
 }

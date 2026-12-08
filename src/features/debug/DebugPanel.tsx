@@ -37,7 +37,7 @@ function Block(props: { label: string; meta?: string; children: string }) {
     <figure className="mg-code mg-code--compact rw-debug__block">
       <figcaption className="mg-code__caption">
         <span>{props.label}</span>
-        {props.meta ? <span className="rw-debug__meta">{props.meta}</span> : null}
+        {props.meta ? <span className="mg-mono">{props.meta}</span> : null}
       </figcaption>
       <pre className="mg-code__pre">{props.children}</pre>
     </figure>

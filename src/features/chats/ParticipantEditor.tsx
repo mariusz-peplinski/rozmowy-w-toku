@@ -147,7 +147,7 @@ export function ParticipantEditor(props: {
           </span>
           <div className="mg-swatches" role="radiogroup" aria-labelledby={`${id}-color-label`}>
             {PALETTE.map((c) => (
-              <label key={c} className={`mg-swatch mg-swatch--${c}`}>
+              <label key={c} className={`mg-swatch mg-swatch--${c}`} title={c}>
                 <input
                   type="radio"
                   name={`color-${draft.key}`}

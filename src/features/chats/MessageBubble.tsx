@@ -33,8 +33,9 @@ export const MessageBubble = memo(function MessageBubble(props: {
     }
   }
 
+  // shown on hover and keyboard focus (always on touch screens), as before the restyle
   const tools = (
-    <div className="mg-msg__actions rw-msg__actions">
+    <div className="mg-msg__actions mg-msg__actions--reveal">
       <button type="button" className="mg-btn mg-btn--ghost mg-btn--xs" onClick={() => copy()} title="Copy raw markdown">
         {copied ? (
           <>
@@ -63,7 +64,7 @@ export const MessageBubble = memo(function MessageBubble(props: {
               const fromHref = `@${href.slice(MENTION_HREF_PREFIX.length).trim().toLowerCase()}`
               const hex = mentionColors.get(text) ?? mentionColors.get(fromHref) ?? null
               const c: PaletteColor | null = hex ? paletteFor(hex) : null
-              return <span className={c ? `mg-tag mg-tag--inline mg-tag--${c} rw-mention` : 'mg-tag mg-tag--inline rw-mention'}>{children}</span>
+              return <span className={c ? `mg-mention mg-tag mg-tag--inline mg-tag--${c}` : 'mg-mention mg-tag mg-tag--inline'}>{children}</span>
             }
             return (
               <a href={href} target="_blank" rel="noreferrer noopener">
@@ -80,19 +81,26 @@ export const MessageBubble = memo(function MessageBubble(props: {
   )
 
   if (isUser) {
-    // the library's user bubble has no actions slot: the tools sit on the label's line
+    // the library puts the tools on the inner (left) side of the right-aligned speaker line
     return (
       <div className="mg-msg mg-msg--user">
-        <div className="rw-umsg__head">
+        <header className="mg-msg__speaker">
+          <span className="mg-msg__name">{message.authorDisplayName}</span>
+          <time className="mg-msg__meta" dateTime={message.ts}>
+            {when}
+          </time>
           {tools}
-          <span className="mg-msg__label">
-            {message.authorDisplayName} · <time dateTime={message.ts}>{when}</time>
-          </span>
-        </div>
+        </header>
         {body}
       </div>
     )
   }
+
+  // one meta run, so a narrow thread cuts it from the end (duration, then model) and keeps the time
+  const meta = [message.meta.model, typeof message.meta.durationMs === 'number' ? formatDuration(message.meta.durationMs) : null]
+    .filter(Boolean)
+    .map((part) => ` · ${part}`)
+    .join('')
 
   return (
     <article className="mg-msg mg-msg--agent">
@@ -103,13 +111,10 @@ export const MessageBubble = memo(function MessageBubble(props: {
             <span className="mg-status__glyph" aria-hidden="true">×</span>Error
           </span>
         ) : null}
-        <time className="mg-msg__meta" dateTime={message.ts}>
-          {when}
-        </time>
-        {message.meta.model ? <span className="mg-msg__meta">{message.meta.model}</span> : null}
-        {typeof message.meta.durationMs === 'number' ? (
-          <span className="mg-msg__meta">{formatDuration(message.meta.durationMs)}</span>
-        ) : null}
+        <span className="mg-msg__meta">
+          <time dateTime={message.ts}>{when}</time>
+          {meta}
+        </span>
         {tools}
       </header>
       {body}
