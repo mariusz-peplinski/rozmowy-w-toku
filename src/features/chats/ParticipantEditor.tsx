@@ -134,7 +134,7 @@ export function ParticipantEditor(props: {
                   <span className="mg-btn__glyph" aria-hidden="true">×</span>Clear
                 </button>
               ) : null}
-              <span className="rw-dir__path" title={draft.workspaceDir || undefined}>
+              <span className={draft.workspaceDir ? 'rw-dir__path' : 'rw-dir__path rw-dir__path--none'} title={draft.workspaceDir || undefined}>
                 {draft.workspaceDir || 'inherits chat directory'}
               </span>
             </div>

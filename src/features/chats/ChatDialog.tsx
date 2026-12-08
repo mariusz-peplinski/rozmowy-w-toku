@@ -263,7 +263,7 @@ export function ChatDialog(props: ChatDialogProps) {
                   <span className="mg-btn__glyph" aria-hidden="true">×</span>Clear
                 </button>
               ) : null}
-              <span className="rw-dir__path" title={workspaceDir || undefined}>
+              <span className={workspaceDir ? 'rw-dir__path' : 'rw-dir__path rw-dir__path--none'} title={workspaceDir || undefined}>
                 {workspaceDir || 'No directory selected'}
               </span>
             </div>

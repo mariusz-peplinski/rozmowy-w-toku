@@ -154,7 +154,7 @@ body { overflow: hidden; }
 }
 
 /* ---- messages: an agent's answer is prose under its speaker line; the user's is a bubble ---- */
-.rw-msg { display: grid; gap: var(--mg-space-1); min-width: 0; }
+.rw-msg { position: relative; display: grid; gap: var(--mg-space-1); min-width: 0; }
 .rw-msg__head,
 .rw-umsg__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mg-space-1) var(--mg-space-3); min-height: 24px; }
 .rw-msg__who {
@@ -173,6 +173,9 @@ body { overflow: hidden; }
 .rw-msg__tools { display: inline-flex; gap: var(--mg-space-1); margin-left: auto; opacity: 0; transition: opacity var(--mg-dur-fast) var(--mg-ease); }
 .rw-umsg__head { justify-content: flex-end; }
 .rw-umsg__head .rw-msg__tools { margin-left: 0; }
+/* on an agent answer the tools float at the right of the speaker line, so on a narrow thread they never
+   wrap into a blank row of their own; the panel tone keeps the meta text from showing through */
+.rw-msg .rw-msg__tools { position: absolute; top: 0; right: 0; padding-left: var(--mg-space-2); background: var(--mg-panel); }
 .rw-msg:hover .rw-msg__tools,
 .rw-msg:focus-within .rw-msg__tools,
 .rw-umsg:hover .rw-msg__tools,
@@ -281,6 +284,8 @@ body { overflow: hidden; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* no path: words, so Sans */
+.rw-dir__path--none { font: var(--mg-weight-regular) var(--mg-text-small) / var(--mg-leading-small) var(--mg-font-sans); letter-spacing: var(--mg-tracking-ui); }
 .rw-participants__head { display: flex; align-items: flex-end; gap: var(--mg-space-3); margin-top: var(--mg-space-4); }
 .rw-participants__title { display: grid; flex: 1 1 auto; gap: 6px; }
 .rw-agent { transition: border-color var(--mg-dur-slow) var(--mg-ease); }
