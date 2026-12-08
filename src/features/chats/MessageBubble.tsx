@@ -1,10 +1,13 @@
 import { memo, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message } from '../../../shared/types'
 import { MENTION_HREF_PREFIX, type createMentionRemarkPlugin } from '../../lib/mentions'
 import { paletteFor, tone, type PaletteColor } from '../../lib/palette'
 import { formatDuration } from '../../lib/time'
+
+/** react-markdown drops unknown URL schemes, which turned every `mention:` link into a plain empty link. */
+const keepMentions = (url: string) => (url.startsWith(MENTION_HREF_PREFIX) ? url : defaultUrlTransform(url))
 
 export const MessageBubble = memo(function MessageBubble(props: {
   message: Message
@@ -51,6 +54,7 @@ export const MessageBubble = memo(function MessageBubble(props: {
     <div className="mg-prose mg-prose--dense">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, mentionPlugin]}
+        urlTransform={keepMentions}
         components={{
           a: ({ href, children }) => {
             if (href?.startsWith(MENTION_HREF_PREFIX)) {
