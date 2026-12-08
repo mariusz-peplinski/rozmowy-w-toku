@@ -31,7 +31,7 @@ export function ChatList(props: {
           <li key={c.id}>
             <button
               type="button"
-              className="mg-sidebar__link rw-chatlist__item"
+              className="mg-sidebar__link"
               aria-current={selectedChatId === c.id ? 'page' : undefined}
               onClick={() => onSelect(c.id)}
               title={c.title}

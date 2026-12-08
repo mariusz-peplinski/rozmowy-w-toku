@@ -34,7 +34,7 @@ function RunStatus(props: { status: DebugRunLog['status'] }) {
 
 function Block(props: { label: string; meta?: string; children: string }) {
   return (
-    <figure className="mg-code rw-debug__block">
+    <figure className="mg-code mg-code--compact rw-debug__block">
       <figcaption className="mg-code__caption">
         <span>{props.label}</span>
         {props.meta ? <span className="rw-debug__meta">{props.meta}</span> : null}

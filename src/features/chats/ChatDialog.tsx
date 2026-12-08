@@ -136,17 +136,6 @@ export function ChatDialog(props: ChatDialogProps) {
     return () => window.clearTimeout(t)
   }, [flashKey])
 
-  // While saving, Escape must not close the dialog. magik.js closes modals from a capturing
-  // `cancel` listener, so stop the key before it becomes a cancel; the backdrop is set to static below.
-  useEffect(() => {
-    if (!busy) return
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') e.preventDefault()
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [busy])
-
   function patchDraft(key: string, patch: Partial<ParticipantDraft>) {
     setDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, ...patch } : d)))
   }
@@ -197,9 +186,10 @@ export function ChatDialog(props: ChatDialogProps) {
   return (
     <dialog
       ref={dialog.ref}
-      className="mg-dialog mg-dialog--lg rw-chat-dialog"
+      className="mg-dialog mg-dialog--xl"
       aria-labelledby="rw-chat-dialog-title"
-      data-mg-backdrop={busy ? 'static' : undefined}
+      // while saving, Escape and the backdrop do not close it; dialog.close() after the save still does
+      data-mg-busy={busy ? '' : undefined}
     >
       <div className="mg-dialog__body">
         <h2 className="mg-dialog__title" id="rw-chat-dialog-title">
@@ -228,7 +218,7 @@ export function ChatDialog(props: ChatDialogProps) {
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Refactor discussion"
               disabled={busy}
-              data-autofocus
+              data-mg-autofocus
             />
           </div>
 

@@ -34,7 +34,7 @@ export const MessageBubble = memo(function MessageBubble(props: {
   }
 
   const tools = (
-    <span className="rw-msg__tools">
+    <div className="mg-msg__actions rw-msg__actions">
       <button type="button" className="mg-btn mg-btn--ghost mg-btn--xs" onClick={() => copy()} title="Copy raw markdown">
         {copied ? (
           <>
@@ -47,11 +47,12 @@ export const MessageBubble = memo(function MessageBubble(props: {
       <button type="button" className="mg-btn mg-btn--danger mg-btn--xs" onClick={() => onDelete(message.id)} title="Delete message">
         <span className="mg-btn__glyph" aria-hidden="true">×</span>Delete
       </button>
-    </span>
+    </div>
   )
 
+  // the message body is rendered Markdown: mg-prose on the body itself (no pre-wrap, normal wrapping)
   const body = (
-    <div className="mg-prose mg-prose--dense">
+    <div className="mg-msg__body mg-prose mg-prose--dense">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, mentionPlugin]}
         urlTransform={keepMentions}
@@ -62,7 +63,7 @@ export const MessageBubble = memo(function MessageBubble(props: {
               const fromHref = `@${href.slice(MENTION_HREF_PREFIX.length).trim().toLowerCase()}`
               const hex = mentionColors.get(text) ?? mentionColors.get(fromHref) ?? null
               const c: PaletteColor | null = hex ? paletteFor(hex) : null
-              return <span className={c ? `mg-tag mg-tag--${c} rw-mention` : 'mg-tag rw-mention'}>{children}</span>
+              return <span className={c ? `mg-tag mg-tag--inline mg-tag--${c} rw-mention` : 'mg-tag mg-tag--inline rw-mention'}>{children}</span>
             }
             return (
               <a href={href} target="_blank" rel="noreferrer noopener">
@@ -79,38 +80,39 @@ export const MessageBubble = memo(function MessageBubble(props: {
   )
 
   if (isUser) {
+    // the library's user bubble has no actions slot: the tools sit on the label's line
     return (
-      <div className="mg-msg mg-msg--user rw-umsg">
+      <div className="mg-msg mg-msg--user">
         <div className="rw-umsg__head">
           {tools}
           <span className="mg-msg__label">
             {message.authorDisplayName} · <time dateTime={message.ts}>{when}</time>
           </span>
         </div>
-        <div className="mg-msg__body rw-msg__md">{body}</div>
+        {body}
       </div>
     )
   }
 
   return (
-    <article className="rw-msg">
-      <header className="rw-msg__head">
-        <span className={`${tone('mg-tag', color)} rw-msg__who`}>{message.authorDisplayName}</span>
+    <article className="mg-msg mg-msg--agent">
+      <header className="mg-msg__speaker">
+        <span className={`mg-msg__name ${tone('mg-tag', color)} mg-tag--inline`}>{message.authorDisplayName}</span>
         {failed ? (
           <span className="mg-status mg-status--error">
             <span className="mg-status__glyph" aria-hidden="true">×</span>Error
           </span>
         ) : null}
-        <time className="rw-msg__meta" dateTime={message.ts}>
+        <time className="mg-msg__meta" dateTime={message.ts}>
           {when}
         </time>
-        {message.meta.model ? <span className="rw-msg__meta">{message.meta.model}</span> : null}
+        {message.meta.model ? <span className="mg-msg__meta">{message.meta.model}</span> : null}
         {typeof message.meta.durationMs === 'number' ? (
-          <span className="rw-msg__meta">{formatDuration(message.meta.durationMs)}</span>
+          <span className="mg-msg__meta">{formatDuration(message.meta.durationMs)}</span>
         ) : null}
         {tools}
       </header>
-      <div className="rw-msg__answer">{body}</div>
+      {body}
     </article>
   )
 })

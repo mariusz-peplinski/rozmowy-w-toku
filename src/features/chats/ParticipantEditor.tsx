@@ -41,7 +41,7 @@ export function ParticipantEditor(props: {
     <section className={`mg-card mg-card--raised rw-agent${flash ? ' rw-agent--new' : ''}`} aria-labelledby={`${id}-title`}>
       <header className="mg-card__head rw-agent__head">
         <h4 className="mg-card__title" id={`${id}-title`}>
-          <span className={tone('mg-tag', draft.colorHex)}>
+          <span className={`${tone('mg-tag', draft.colorHex)} mg-tag--inline`}>
             Agent {index + 1}: {provider.label}
           </span>
         </h4>
@@ -145,19 +145,20 @@ export function ParticipantEditor(props: {
           <span className="mg-label" id={`${id}-color-label`}>
             Bubble color
           </span>
-          <div className="rw-swatches" role="group" aria-labelledby={`${id}-color-label`}>
+          <div className="mg-swatches" role="radiogroup" aria-labelledby={`${id}-color-label`}>
             {PALETTE.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`mg-chip mg-chip--sm mg-chip--${c}`}
-                aria-pressed={color === c}
-                onClick={() => onChange({ colorHex: paletteHex(c) })}
-                disabled={disabled}
-              >
-                <span className="mg-chip__tag" aria-hidden="true" />
-                <span className="mg-chip__label">{c}</span>
-              </button>
+              <label key={c} className={`mg-swatch mg-swatch--${c}`}>
+                <input
+                  type="radio"
+                  name={`color-${draft.key}`}
+                  value={c}
+                  checked={color === c}
+                  onChange={() => onChange({ colorHex: paletteHex(c) })}
+                  disabled={disabled}
+                />
+                <span className="mg-swatch__box" aria-hidden="true" />
+                <span className="mg-sr">{c}</span>
+              </label>
             ))}
           </div>
         </div>
@@ -176,7 +177,7 @@ export function ParticipantEditor(props: {
                 />
                 <span className="mg-radio__box" aria-hidden="true" />
                 <span className="rw-access__text">
-                  <span className="rw-access__name">{level.label}</span>
+                  <span>{level.label}</span>
                   <span className="rw-access__desc">{level.description}</span>
                 </span>
               </label>

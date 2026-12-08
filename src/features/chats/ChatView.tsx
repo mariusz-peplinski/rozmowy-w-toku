@@ -59,7 +59,7 @@ function ConfirmDelete(props: { title: string; onClose: (confirmed: boolean) => 
           Delete this chat and all of its messages? This cannot be undone.
         </p>
         <div className="mg-dialog__footer">
-          <button className="mg-btn mg-btn--secondary" type="submit" value="cancel" data-autofocus>
+          <button className="mg-btn mg-btn--secondary" type="submit" value="cancel" data-mg-autofocus>
             Cancel
           </button>
           <button className="mg-btn mg-btn--danger" type="submit" value="confirm">
@@ -383,33 +383,37 @@ export function ChatView(props: {
       <div className="rw-chat__foot">
         <div className="rw-compose">
           {actionError || mentionPaused ? (
-            <div className="mg-alerts rw-compose__alerts">
+            <div className="mg-alerts">
               {actionError ? (
-                <div className="mg-alert mg-alert--error rw-alert" role="alert">
+                <div className="mg-alert mg-alert--error" role="alert">
                   <span className="mg-alert__glyph" aria-hidden="true">×</span>
                   <div className="mg-alert__body">
                     <pre className="rw-alert__detail">{actionError}</pre>
                   </div>
-                  <button type="button" className="mg-btn mg-btn--ghost mg-btn--xs" onClick={() => setActionError(null)}>
-                    Dismiss
-                  </button>
+                  <div className="mg-alert__actions">
+                    <button type="button" className="mg-btn mg-btn--ghost mg-btn--sm" onClick={() => setActionError(null)}>
+                      Dismiss
+                    </button>
+                  </div>
                 </div>
               ) : null}
 
               {mentionPaused ? (
-                <div className="mg-alert mg-alert--warn rw-alert" role="status">
+                <div className="mg-alert mg-alert--warn" role="status">
                   <span className="mg-alert__glyph" aria-hidden="true">!</span>
                   <p className="mg-alert__body">
                     <span className="mg-alert__key">Auto replies paused</span>
                     Mention limit reached.
                   </p>
-                  <button
-                    type="button"
-                    className="mg-btn mg-btn--secondary mg-btn--sm"
-                    onClick={() => window.api.mentions.resume(chat.id).catch(() => undefined)}
-                  >
-                    Let them continue
-                  </button>
+                  <div className="mg-alert__actions">
+                    <button
+                      type="button"
+                      className="mg-btn mg-btn--secondary mg-btn--sm"
+                      onClick={() => window.api.mentions.resume(chat.id).catch(() => undefined)}
+                    >
+                      Let them continue
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -423,8 +427,10 @@ export function ChatView(props: {
                   key={option.id}
                   id={`${MENTION_LIST_ID}-${i}`}
                   role="option"
+                  // the option the arrow keys are on: highlighted (.is-active) and, as the combobox's
+                  // current choice, selected (accent ^)
                   aria-selected={i === mentionIndex}
-                  className="mg-menu__item"
+                  className={i === mentionIndex ? 'mg-menu__item is-active' : 'mg-menu__item'}
                   onMouseDown={(e) => {
                     e.preventDefault()
                     insertMention(option)
@@ -492,7 +498,7 @@ export function ChatView(props: {
               }}
             />
             <div className="mg-composer__bar">
-              <div className="mg-composer__options rw-roster" role="group" aria-label="Ask an agent to respond">
+              <div className="mg-composer__options" role="group" aria-label="Ask an agent to respond">
                 {participants.map((p) => {
                   const isRunning = typingIds.has(p.id)
                   return (
