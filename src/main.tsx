@@ -1,4 +1,3 @@
-import './lib/legacyTheme'
 import 'magik-design-system/dist/magik.css'
 import 'magik-design-system'
 import React from 'react'

@@ -9,6 +9,9 @@ const injectMock: Plugin = {
   name: 'rwt-dev-mock-api',
   apply: 'serve',
   transformIndexHtml: () => [
+    // A classic script first in <head>: the URL's theme/legacy/chat values reach localStorage before
+    // public/theme-boot.js restores the theme.
+    { tag: 'script', attrs: { src: '/dev/url-storage.js' }, injectTo: 'head-prepend' },
     // Module scripts run in document order, so this one sets window.api before src/main.tsx starts.
     { tag: 'script', attrs: { type: 'module', src: '/dev/mock-api.ts' }, injectTo: 'head' },
   ],

@@ -5,8 +5,9 @@
 // URL parameters (all optional):
 //   scenario=verify|nochats|error   sample chats (default), no chats, or a failing chats.list
 //   chat=<id>                       chat to open (c_verify, c_smoke, c_empty); stored as lastChatId
-//   theme=dark|light                written to magik.theme before magik.js reads it
+//   theme=dark|light                written to magik.theme before public/theme-boot.js reads it
 //   legacy=light|dark               writes the pre-Magik `theme` key instead (tests the one-time migration)
+//                                   (these three are applied by dev/url-storage.js, first thing in <head>)
 //   loading=1                       messages.list never resolves after the first chat (switch chats to see it)
 //   running=<participantId,...>     those agents show as running from the start
 //   hold=1                          agent runs never finish (running state stays on screen)
@@ -39,20 +40,6 @@ const fail = new Set(list('fail'))
 const hold = q.get('hold') === '1'
 const scenario = q.get('scenario') ?? 'verify'
 const saveDelay = Number(q.get('delay') ?? 300)
-
-try {
-  const theme = q.get('theme')
-  if (theme === 'light' || theme === 'dark') localStorage.setItem('magik.theme', theme)
-  const legacy = q.get('legacy')
-  if (legacy === 'light' || legacy === 'dark') {
-    localStorage.removeItem('magik.theme')
-    localStorage.setItem('theme', legacy)
-  }
-  const chat = q.get('chat')
-  if (chat) localStorage.setItem('lastChatId', chat)
-} catch {
-  /* storage off: the app copes */
-}
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
