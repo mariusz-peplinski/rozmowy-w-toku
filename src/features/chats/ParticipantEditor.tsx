@@ -101,7 +101,7 @@ export function ParticipantEditor(props: {
             </label>
             <input
               id={`${id}-model`}
-              className="mg-input rw-input--mono"
+              className="mg-input mg-input--mono"
               list={listId}
               value={draft.model}
               onChange={(e) => onChange({ model: e.target.value })}

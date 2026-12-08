@@ -96,7 +96,8 @@ export const MessageBubble = memo(function MessageBubble(props: {
     )
   }
 
-  // one meta run, so a narrow thread cuts it from the end (duration, then model) and keeps the time
+  // one meta run, so a narrow thread cuts it from the end (duration, then model) and keeps the time;
+  // the title keeps the cut part reachable by mouse
   const meta = [message.meta.model, typeof message.meta.durationMs === 'number' ? formatDuration(message.meta.durationMs) : null]
     .filter(Boolean)
     .map((part) => ` · ${part}`)
@@ -111,7 +112,7 @@ export const MessageBubble = memo(function MessageBubble(props: {
             <span className="mg-status__glyph" aria-hidden="true">×</span>Error
           </span>
         ) : null}
-        <span className="mg-msg__meta">
+        <span className="mg-msg__meta" title={when + meta}>
           <time dateTime={message.ts}>{when}</time>
           {meta}
         </span>

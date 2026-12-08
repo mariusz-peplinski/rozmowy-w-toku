@@ -217,7 +217,6 @@ body { overflow: hidden; }
 .rw-agent__head { align-items: center; padding-right: var(--mg-space-3); }
 .rw-agent__body { display: grid; gap: var(--mg-space-fine-18); }
 .rw-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--mg-space-fine-18) var(--mg-space-4); }
-.rw-input--mono { font-family: var(--mg-font-mono); font-size: var(--mg-text-mono); letter-spacing: 0; }
 .rw-access { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--mg-space-fine-10) var(--mg-space-4); }
 .rw-access__opt.mg-radio { align-items: flex-start; }
 .rw-access__opt .mg-radio__box { margin-top: var(--mg-space-1); }
