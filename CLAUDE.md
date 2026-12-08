@@ -18,10 +18,10 @@ verify each other; @mentions trigger follow-up rounds.
   `src/styles.css` holds only the app's layout (`rw-*` classes) and must use `--mg-*` tokens (spacing through
   `--mg-space-*` / `--mg-space-fine-*`), no literal colours. Density tokens may be re-declared on `:root`
   within the library's ranges (`--mg-rail: 272px`; only `.mg-window` reads it, so `.rw-app` uses it itself).
-  No Tailwind, no daisyUI, no icon library: glyphs (`+ × ✓ !`) come from the system. Persona colours are the 7 palette colours: `src/lib/palette.ts` maps any
-  stored hex with `Magik.palette.nearest(hex, { neutral: true })` for `mg-tag--*` / `mg-chip--*` (a stored
-  grey from the old free picker stays a neutral tag), and stores the token fill hex. Swatches keep their names
-  as `.mg-sr` text plus a `title`.
+  No Tailwind, no daisyUI, no icon library: glyphs (`+ × ✓ !`) come from the system. Persona colours are
+  the 7 palette colours: `src/lib/palette.ts` maps any stored hex with `Magik.palette.nearest(hex,
+  { neutral: true })` for `mg-tag--*` / `mg-chip--*` (a stored grey from the old free picker stays a neutral
+  tag), and stores the token fill hex. Swatches keep their names as `.mg-sr` text plus a `title`.
 - Dialogs: `components/useModalDialog.ts` opens a React-rendered `mg-dialog` / `mg-drawer` with
   `Magik.dialog`. Focus target = `data-mg-autofocus`; `data-mg-busy` keeps it open while saving.
 - Theme: Magik's own switch (`Magik.theme.set`, localStorage `magik.theme`, default dark + cool).
