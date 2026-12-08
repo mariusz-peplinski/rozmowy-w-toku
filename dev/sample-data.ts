@@ -91,7 +91,7 @@ export const VERIFY_MESSAGES: Message[] = [
     authorId: 'a_opencode',
     authorDisplayName: 'OpenCode',
     text:
-      'Verified both. @codex is right about the copy: `src/lib/legacyTheme.ts` runs before `magik-design-system` is imported, so the old choice survives. @claude\'s table risk does not apply: `.mg-prose` styles `table`, `th`, `td` and `pre` itself, and the build output has no Preflight rules left.\n\nThe risk I would add is offline use, and it is covered: the fonts ship from the package into `dist/assets/`, and the production CSP blocks any CDN.',
+      'Verified both. @codex is right about the copy: `public/theme-boot.js` moves the old key over before the first paint, so the old choice survives. @claude\'s table risk does not apply: `.mg-prose` styles `table`, `th`, `td` and `pre` itself, and the build output has no Preflight rules left.\n\nThe risk I would add is offline use, and it is covered: the fonts ship from the package into `dist/assets/`, and the production CSP blocks any CDN.',
     meta: { trigger: 'mention', provider: 'opencode', model: 'opencode/deepseek-v4-pro', durationMs: 16_000 },
   },
 ]
