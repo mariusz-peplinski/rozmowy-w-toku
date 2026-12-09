@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type MouseEvent } from 'react'
+import { memo, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message } from '../../../shared/types'
@@ -33,28 +33,6 @@ export const MessageBubble = memo(function MessageBubble(props: {
     }
   }
 
-  // Delete asks once. The revealed tools appear over the end of the speaker line, so a pointer resting on
-  // the meta to read it can end up on Delete: the first click only arms it ("Delete?"), a second, separate
-  // click deletes. The second click of a double or triple click (selecting the meta's text) never counts.
-  const [armed, setArmed] = useState(false)
-  const disarmTimer = useRef<number>()
-  useEffect(() => () => window.clearTimeout(disarmTimer.current), [])
-  const disarm = () => {
-    window.clearTimeout(disarmTimer.current)
-    setArmed(false)
-  }
-  function onDeleteClick(e: MouseEvent<HTMLButtonElement>) {
-    if (e.detail > 1) return
-    if (!armed) {
-      setArmed(true)
-      window.clearTimeout(disarmTimer.current)
-      disarmTimer.current = window.setTimeout(() => setArmed(false), 4000)
-      return
-    }
-    disarm()
-    onDelete(message.id)
-  }
-
   // shown on hover and keyboard focus (always on touch screens), as before the restyle
   const tools = (
     <div className="mg-msg__actions mg-msg__actions--reveal">
@@ -67,16 +45,17 @@ export const MessageBubble = memo(function MessageBubble(props: {
           'Copy'
         )}
       </button>
+      {/* Delete asks once (magik.js, data-mg-confirm): the tools appear over the end of the speaker line, so a
+          pointer resting on the meta can end up on Delete. The first click arms it ("Delete?"), a second,
+          separate click reaches onClick. */}
       <button
         type="button"
         className="mg-btn mg-btn--danger mg-btn--xs"
-        onClick={onDeleteClick}
-        onMouseLeave={armed ? disarm : undefined}
-        onBlur={armed ? disarm : undefined}
-        title={armed ? 'Click again to delete the message' : 'Delete message'}
+        onClick={() => onDelete(message.id)}
+        title="Delete message"
+        data-mg-confirm="Click again to delete the message"
       >
-        <span className="mg-btn__glyph" aria-hidden="true">×</span>
-        {armed ? 'Delete?' : 'Delete'}
+        <span className="mg-btn__glyph" aria-hidden="true">×</span>Delete
       </button>
     </div>
   )
