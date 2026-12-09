@@ -1,6 +1,6 @@
 import type { AccessLevel, AgentType, ProviderAvailability } from '../../../shared/types'
 import { ACCESS_LEVELS, AGENT_TYPES, PROVIDERS } from '../../../shared/providers'
-import { PALETTE, paletteFor, paletteHex, tone } from '../../lib/palette'
+import { SWATCHES, paletteHex, swatchFor, tone } from '../../lib/palette'
 
 export interface ParticipantDraft {
   key: string
@@ -30,7 +30,7 @@ export function ParticipantEditor(props: {
   const missing = availability ? !availability[draft.type]?.available : false
   const id = `rw-p-${draft.key}`
   const listId = `models-${draft.key}`
-  const color = paletteFor(draft.colorHex)
+  const swatch = swatchFor(draft.colorHex)
 
   async function pickDir() {
     const picked = await window.api.dialog.pickDirectory()
@@ -146,20 +146,23 @@ export function ParticipantEditor(props: {
             Bubble color
           </span>
           <div className="mg-swatches" role="radiogroup" aria-labelledby={`${id}-color-label`}>
-            {PALETTE.map((c) => (
-              <label key={c} className={`mg-swatch mg-swatch--${c}`} title={c}>
-                <input
-                  type="radio"
-                  name={`color-${draft.key}`}
-                  value={c}
-                  checked={color === c}
-                  onChange={() => onChange({ colorHex: paletteHex(c) })}
-                  disabled={disabled}
-                />
-                <span className="mg-swatch__box" aria-hidden="true" />
-                <span className="mg-sr">{c}</span>
-              </label>
-            ))}
+            {SWATCHES.map((c) => {
+              const name = c === 'neutral' ? 'grey' : c
+              return (
+                <label key={c} className={`mg-swatch mg-swatch--${c}`} title={name}>
+                  <input
+                    type="radio"
+                    name={`color-${draft.key}`}
+                    value={c}
+                    checked={swatch === c}
+                    onChange={() => onChange({ colorHex: paletteHex(c) })}
+                    disabled={disabled}
+                  />
+                  <span className="mg-swatch__box" aria-hidden="true" />
+                  <span className="mg-sr">{name}</span>
+                </label>
+              )
+            })}
           </div>
         </div>
 
