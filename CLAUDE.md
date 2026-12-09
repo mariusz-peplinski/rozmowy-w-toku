@@ -7,22 +7,25 @@ verify each other; @mentions trigger follow-up rounds.
 
 ## Stack
 - Electron 44, Vite 8, React 18, TypeScript (strict), react-markdown, ESLint 8 (`.eslintrc.cjs`).
-- UI: Magik Design System (`magik-design-system`, pinned to tag v0.3.2 from GitHub; npm records it as
-  `github:…#v0.3.2`, and `npm ci` fetches the locked commit over HTTPS). `src/main.tsx` imports the flat
+- UI: Magik Design System (`magik-design-system`, pinned to tag v0.3.3 from GitHub; npm records it as
+  `github:…#v0.3.3`, and `npm ci` fetches the locked commit over HTTPS). `src/main.tsx` imports the flat
   `magik-design-system/dist/magik.css` (the flat build that Magik's install guide prescribes for bundlers;
   some drop `magik.css`'s `@import` chain silently) and `magik.js` (window.Magik: theme, dialogs and
   drawers, spinners, `palette.nearest`); `<html class="mg" data-mg-remember>`. Use the `mg-*` components
   from its `docs/components.md` straight in JSX (drawer, `mg-swatches`, `mg-tag--inline`, `mg-alert__actions`,
   `mg-code--compact`…). Messages are fully the library's: `mg-msg--user` / `--agent` with an `mg-msg__speaker`
   line, Copy/Delete in `mg-msg__actions--reveal` (hover, focus, always on touch; they appear over the end of
-  the line, so Delete asks once: the first click shows "Delete?"), `mg-mention` in the text;
+  the line, so Delete carries `data-mg-confirm`: magik.js arms it on the first click, "Delete?", and only a
+  second, separate click reaches `onClick`; keep no armed state in React), `mg-mention` in the text;
   `src/styles.css` holds only the app's layout (`rw-*` classes) and must use `--mg-*` tokens (spacing through
   `--mg-space-*` / `--mg-space-fine-*`), no literal colours. Density tokens may be re-declared on `:root`
   within the library's ranges (`--mg-rail: 272px`; only `.mg-window` reads it, so `.rw-app` uses it itself).
   No Tailwind, no daisyUI, no icon library: glyphs (`+ × ✓ !`) come from the system. Persona colours are
-  the 7 palette colours: `src/lib/palette.ts` maps any stored hex with `Magik.palette.nearest(hex,
-  { neutral: true })` for `mg-tag--*` / `mg-chip--*` (a stored grey from the old free picker stays a neutral
-  tag), and stores the token fill hex. Swatches keep their names as `.mg-sr` text plus a `title`.
+  the 7 palette colours plus Magik's neutral grey: `src/lib/palette.ts` maps any stored hex with
+  `Magik.palette.nearest(hex, { neutral: true })` for `mg-tag--*` / `mg-chip--*` (a grey, also one from the
+  old free picker, is a plain tag and checks the grey swatch), and stores the token fill hex (grey:
+  `--mg-c-neutral-fill`). New agents get one of the 7. Swatches keep their names as `.mg-sr` text plus a
+  `title`.
 - Dialogs: `components/useModalDialog.ts` opens a React-rendered `mg-dialog` / `mg-drawer` with
   `Magik.dialog`. Focus target = `data-mg-autofocus`; `data-mg-busy` keeps it open while saving.
 - Theme: Magik's own switch (`Magik.theme.set`, localStorage `magik.theme`, default dark + cool).
